@@ -1,0 +1,28 @@
+{
+  "db_path": "theoremgate.db",
+  "tokens": [
+    {"actor": "admin", "teams": ["alpha"], "role": "admin", "kind": "human", "token_sha256": "<sha256 of the admin token>"},
+    {"actor": "alice", "teams": ["alpha"], "role": "worker", "kind": "human", "token_sha256": "<sha256 of the alice token>"},
+    {"actor": "alpha-reviewer", "teams": ["alpha"], "role": "reviewer", "kind": "human", "token_sha256": "<sha256 of the reviewer token>"},
+    {"actor": "alpha-verifier", "teams": ["alpha"], "role": "verifier", "kind": "human", "token_sha256": "<sha256 of the verifier token>"},
+    {"actor": "claude-tag", "teams": ["alpha"], "role": "worker", "kind": "agent", "token_sha256": "<sha256 of the MCP connector token>"}
+  ],
+  "repositories": {
+    "example-architecture": {
+      "required_checks": ["pytest"],
+      "test_checks": ["pytest"],
+      "generation": "current",
+      "description": "Synthetic backend repository.",
+      "guidance": "Follow the repository AGENTS.md. Run every required test. Never add secrets or sensitive data.",
+      "default_tags": ["gen:current", "claude:assist"],
+      "skills": ["theoremgate-task-entry", "theoremgate-test-preparation"]
+    }
+  },
+  "slack": {
+    "signing_secret_env": "SLACK_SIGNING_SECRET",
+    "bindings": [
+      {"workspace_id": "T0000000", "channel_id": "C0000000", "user_id": "U0000000", "team": "alpha", "actor": "alice", "role": "worker"}
+    ]
+  },
+  "notifications": {"slack_webhook_env": "THEOREMGATE_SLACK_WEBHOOK"}
+}

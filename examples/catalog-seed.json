@@ -1,0 +1,53 @@
+[
+  {
+    "_comment": "Synthetic example only. Review and replace every value before import.",
+    "name": "example-architecture",
+    "kind": "repository",
+    "generation": "current",
+    "owner_team": "alpha",
+    "track": "track-1",
+    "description": "Synthetic backend repository used to demonstrate catalog imports.",
+    "status": "draft",
+    "tags": ["example", "synthetic"],
+    "ado": {
+      "organization": "example-org",
+      "project": "ExampleProject",
+      "repository_url": "https://dev.azure.com/example-org/ExampleProject/_git/example-architecture"
+    },
+    "source_note": "Synthetic fixture; not a real system inventory."
+  },
+  {
+    "_comment": "Synthetic example only. Review and replace every value before import.",
+    "name": "example-customer-portal",
+    "kind": "service",
+    "generation": "legacy",
+    "owner_team": "beta",
+    "track": "track-2",
+    "description": "Synthetic customer portal used to demonstrate ownership metadata.",
+    "status": "draft",
+    "tags": ["example", "synthetic"],
+    "ado": {
+      "organization": "example-org",
+      "project": "ExampleProject",
+      "repository_url": "https://dev.azure.com/example-org/ExampleProject/_git/example-customer-portal"
+    },
+    "source_note": "Synthetic fixture; not a real system inventory."
+  },
+  {
+    "_comment": "Synthetic example only. Review and replace every value before import.",
+    "name": "example-booking-service",
+    "kind": "integration",
+    "generation": "platform",
+    "owner_team": "alpha",
+    "track": "track-3",
+    "description": "Synthetic booking integration used to demonstrate catalog imports.",
+    "status": "draft",
+    "tags": ["example", "synthetic"],
+    "ado": {
+      "organization": "example-org",
+      "project": "ExampleProject",
+      "repository_url": "https://dev.azure.com/example-org/ExampleProject/_git/example-booking-service"
+    },
+    "source_note": "Synthetic fixture; not a real system inventory."
+  }
+]

@@ -1,0 +1,51 @@
+name: theoremgate
+
+x-theoremgate-image: &theoremgate-image
+  image: theoremgate:0.5.0b1
+  build:
+    context: ..
+
+services:
+  setup:
+    <<: *theoremgate-image
+    entrypoint: ["python", "-m", "theoremgate.docker_setup"]
+    environment:
+      THEOREMGATE_PUBLIC_URL: ${THEOREMGATE_PUBLIC_URL:-http://localhost:${THEOREMGATE_PORT:-8080}}
+      THEOREMGATE_CLIENT_TEAM: ${THEOREMGATE_CLIENT_TEAM:-theoremgate}
+      THEOREMGATE_CLIENT_REPOSITORY: ${THEOREMGATE_CLIENT_REPOSITORY:-demo}
+    volumes:
+      - theoremgate-data:/data
+    restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  theoremgate:
+    <<: *theoremgate-image
+    command: ["theoremgate", "--config", "/data/state/config.json", "serve", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      THEOREMGATE_DB_PATH: /data/theoremgate.db
+    ports:
+      - "127.0.0.1:${THEOREMGATE_PORT:-8080}:8000"
+    volumes:
+      - theoremgate-data:/data
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  theoremgate-data:

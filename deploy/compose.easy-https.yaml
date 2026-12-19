@@ -1,0 +1,25 @@
+# Combine with compose.easy.yaml. Requires a real domain and ACME validation access.
+services:
+  setup:
+    environment:
+      THEOREMGATE_PUBLIC_URL: https://${THEOREMGATE_DOMAIN:?Set your real theoremgate domain}
+  theoremgate:
+    ports: !reset []
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      THEOREMGATE_DOMAIN: ${THEOREMGATE_DOMAIN:?Set your real theoremgate domain}
+      ACME_EMAIL: ${ACME_EMAIL:?Set your certificate contact email}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      theoremgate:
+        condition: service_healthy
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  caddy-data:
+  caddy-config:

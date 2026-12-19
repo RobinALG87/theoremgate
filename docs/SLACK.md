@@ -1,0 +1,9 @@
+# Slack connector
+
+The connector accepts signed `/theoremgate` command requests and returns ephemeral plain text. It reads tasks and creates tasks only for an administrator-configured repository and worker binding. It never fetches `response_url`, sends Slack messages, or accepts an actor from command text.
+
+Set `slack.signing_secret_env` to `SLACK_SIGNING_SECRET` in the service configuration, supply that environment variable to the service, and configure exact `(workspace_id, channel_id, user_id)` bindings. See [CONFIGURATION.md](CONFIGURATION.md#slack) and the [synthetic setup example](../examples/config-full.json). The loader resolves the secret at startup; do not commit it into configuration.
+
+Reader bindings may use `list [TAG]`, `status TASK_ID`, `next [REPOSITORY]`, `brief TASK_ID` and `catalog [QUERY]`; worker bindings may also use `create REPOSITORY BASE_SHA TITLE`, `tag TASK_ID +tag -tag` and `release TASK_ID`. `next`, `brief` and `create` include the `@Claude` mention that hands the task to Claude Tag; see [CLAUDE-TAG.md](CLAUDE-TAG.md). `status` shows the priority, state, the claimant and the last three notes. `catalog` searches the organisation-wide service directory (see [CONFIGURATION.md](CONFIGURATION.md)) and needs no team-specific setup; it works the same for every binding. `release` force-clears a stuck `claimed` task back to `open` — only the task's owner or an admin binding may call it. Repository configuration supplies required checks. Create requests derive a persistent idempotency key from the timestamp and signed raw payload. Repeated delivery within the accepted signature window creates one task, including across service restarts.
+
+Outbound notifications are a separate, optional feature (`notifications.slack_webhook_env`) that posts task state changes to a Slack incoming webhook. The slash-command connector itself never sends messages.

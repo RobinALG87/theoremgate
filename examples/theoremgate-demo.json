@@ -1,0 +1,15 @@
+{
+  "note": "Manual synthetic seed reference only; this file is not imported automatically.",
+  "team": "alpha",
+  "repositories": [
+    {"name": "synthetic-legacy", "product": "legacy", "profile": "legacy-reference"},
+    {"name": "synthetic-current", "product": "current", "profile": "current-reference"},
+    {"name": "synthetic-shared", "product": "shared", "profile": "shared-reference"}
+  ],
+  "profiles": {
+    "legacy-reference": {"id": "legacy-reference", "version": "1.0", "os": "windows", "toolchain": [{"name": "python", "version": "3.12"}], "build": ["python -m build"], "test": ["python -m pytest -q"]},
+    "current-reference": {"id": "current-reference", "version": "1.0", "os": "windows", "toolchain": [{"name": "python", "version": "3.12"}], "build": ["python -m build"], "test": ["python -m pytest -q"]},
+    "shared-reference": {"id": "shared-reference", "version": "1.0", "os": "windows", "toolchain": [{"name": "python", "version": "3.12"}], "build": ["python -m build"], "test": ["python -m pytest -q"]}
+  },
+  "shared_change": {"title": "Synthetic adapter delivery", "owner": "alice", "targets": [{"product": "legacy", "repository": "synthetic-legacy", "disposition": "deferred", "reason": "Compatibility observation pending", "consumption": "code_port", "supported_version": "current"}, {"product": "current", "repository": "synthetic-current", "disposition": "required", "consumption": "adapter", "supported_version": "current"}, {"product": "shared", "repository": "synthetic-shared", "disposition": "deferred", "reason": "Integration observation pending", "consumption": "service", "supported_version": "current"}]}
+}

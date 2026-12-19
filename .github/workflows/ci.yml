@@ -1,0 +1,50 @@
+name: Verification
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.12', '3.13']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          version: '0.11.28'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: uv sync --locked --dev
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy src/theoremgate
+      - run: uv run bandit -r src/theoremgate -ll
+      - run: uv run python tools/check_privacy.py
+      - run: uv run python tools/scan_secrets.py
+      - run: uv run python tools/check_docs.py
+      - run: uv run python -m coverage run -m pytest -q -p no:cacheprovider
+        env:
+          THEOREMGATE_REQUIRE_DOTNET: '1'
+      - run: uv run python -m coverage report --fail-under=80
+      - run: uv build
+      - name: Smoke-test non-editable wheel install
+        shell: bash
+        run: |
+          uv venv .wheel-smoke-venv
+          uv pip install --python .wheel-smoke-venv dist/*.whl
+          if [ -x .wheel-smoke-venv/bin/python ]; then PY=.wheel-smoke-venv/bin/python; else PY=.wheel-smoke-venv/Scripts/python.exe; fi
+          "$PY" -c "import theoremgate; assert 'site-packages' in theoremgate.__file__, theoremgate.__file__"
+          "$PY" -m theoremgate.cli --help >/dev/null
+          rm -rf .wheel-smoke-venv

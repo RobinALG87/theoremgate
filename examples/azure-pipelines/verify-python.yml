@@ -1,0 +1,60 @@
+# Reusable Python 3.12 verification template for an isolated Azure Pipelines agent.
+# Lock this template with Azure DevOps Required template checks before use.
+# The protected theoremgate-verifier variable group must supply:
+#   THEOREMGATE_URL, THEOREMGATE_TOKEN, THEOREMGATE_PROFILE_PATH
+# The profile must be operator-owned and outside the agent-editable checkout.
+# Install the reviewed TheoremGate package on the agent; this template does not
+# download an arbitrary package or accept a caller-supplied profile/commands.
+
+parameters:
+  - name: theoremgateRevision
+    type: string
+    displayName: Exact commit SHA submitted for verification
+  - name: theoremgateTeam
+    type: string
+    displayName: TheoremGate team identifier
+  - name: theoremgateTaskId
+    type: string
+    displayName: TheoremGate task identifier
+
+jobs:
+  - job: VerifySubmission
+    pool:
+      vmImage: ubuntu-latest
+    variables:
+      - group: theoremgate-verifier
+    steps:
+      - checkout: self
+        clean: true
+        fetchDepth: 0
+        persistCredentials: false
+        displayName: Checkout without persisted Git credentials
+
+      - script: |
+          set -euo pipefail
+          git checkout --force "${{ parameters.theoremgateRevision }}"
+          test -z "$(git status --porcelain)"
+        displayName: Pin the exact submitted revision
+
+      - task: UsePythonVersion@0
+        displayName: Install Python 3.12
+        inputs:
+          versionSpec: '3.12'
+          addToPath: true
+
+      - script: |
+          set -euo pipefail
+          python -c "import theoremgate; print('TheoremGate', theoremgate.__version__)"
+        displayName: Confirm the reviewed verifier is installed
+
+      - script: |
+          set -euo pipefail
+          exec theoremgate-verify \
+            --profile "$THEOREMGATE_PROFILE_PATH" \
+            --team "${{ parameters.theoremgateTeam }}" \
+            --task "${{ parameters.theoremgateTaskId }}"
+        displayName: Run independent verification
+        env:
+          THEOREMGATE_URL: $(THEOREMGATE_URL)
+          THEOREMGATE_TOKEN: $(THEOREMGATE_TOKEN)
+          THEOREMGATE_PROFILE_PATH: $(THEOREMGATE_PROFILE_PATH)

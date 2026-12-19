@@ -1,0 +1,25 @@
+services:
+  theoremgate:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      THEOREMGATE_DB_PATH: /data/theoremgate.db
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
+    volumes:
+      - ./.state/config.json:/etc/theoremgate/config.json:ro
+      - theoremgate-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+volumes:
+  theoremgate-data:

@@ -1,0 +1,7 @@
+{
+  "repository": "demo",
+  "root": "C:/path/to/clean/checkout",
+  "checks": [
+    {"id": "pytest", "argv": ["python", "-m", "pytest"], "kind": "pytest", "timeout_seconds": 60}
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "signing_secret_env": "SLACK_SIGNING_SECRET",
+  "bindings": [
+    {"workspace_id": "workspace-alpha", "channel_id": "channel-theoremgate", "user_id": "user-worker", "team": "alpha", "actor": "slack-worker", "role": "worker"},
+    {"workspace_id": "workspace-alpha", "channel_id": "channel-theoremgate", "user_id": "user-reader", "team": "alpha", "actor": "slack-reader", "role": "reader"}
+  ]
+}

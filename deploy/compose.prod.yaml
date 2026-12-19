@@ -1,0 +1,43 @@
+# Production-shaped deployment for one host: the theoremgate behind Caddy, which
+# obtains and renews a TLS certificate automatically. Use together with the
+# base compose file:
+#
+#   docker compose -f compose.yaml -f deploy/compose.prod.yaml up -d --build
+#
+# Requirements on the host: Docker, a DNS name pointing at this machine, and
+# ports 80/443 reachable from wherever your developers and Claude Tag connect
+# (a VPN or an identity-aware proxy in front is strongly recommended; see
+# docs/OPERATIONS.md). The SQLite database lives on the host's local disk in the
+# named volume, never on a network share.
+services:
+  theoremgate:
+    ports: !reset []     # remove the base file's host binding; only Caddy talks to the theoremgate
+    expose:
+      - "8000"
+    environment:
+      THEOREMGATE_DB_PATH: /data/theoremgate.db
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
+      THEOREMGATE_SLACK_WEBHOOK: ${THEOREMGATE_SLACK_WEBHOOK:-}
+      ADO_VERIFIER_PAT: ${ADO_VERIFIER_PAT:-}
+      ADO_SERVICE_HOOK_SECRET: ${ADO_SERVICE_HOOK_SECRET:-}
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      THEOREMGATE_DOMAIN: ${THEOREMGATE_DOMAIN:?set THEOREMGATE_DOMAIN, e.g. theoremgate.internal.example}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL for certificate notices}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      theoremgate:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  caddy-data:
+  caddy-config:
