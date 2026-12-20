@@ -730,7 +730,13 @@ class Store:
             return True
         return False
 
-    def _input_transition(self, conn, task, action, actor, candidate=None):
+    def _prefetch_memory(self, team, task_id, action):
+        """Collect external memory observations before acquiring BEGIN IMMEDIATE."""
+        if self.input_gate is None:
+            return None
+        return self.input_gate.prefetch_memory(team, task_id, action)
+
+    def _input_transition(self, conn, task, action, actor, candidate=None, memory_snapshots=None):
         """Assess one protected transition on this write connection.
 
         Returns ``(decision, refusal)``. A refusal is raised by the caller only
@@ -742,7 +748,7 @@ class Store:
 
         attempt = self._attempt(conn, task["team"], task["id"])
         decision, refused = self.input_gate.check_transition(
-            conn, task, attempt, action, actor, candidate
+            conn, task, attempt, action, actor, candidate, memory_snapshots=memory_snapshots
         )
         return decision, (InputEligibilityError(decision) if refused else None)
 
@@ -1142,6 +1148,7 @@ class Store:
     ):
         if not 30 <= lease_seconds <= 3600:
             raise TheoremGateError(422, "invalid_lease_duration")
+        memory_snapshots = self._prefetch_memory(team, task_id, "claim")
         refusal = None
         with self._connection(write=True) as conn:
             _, task = self._fetch(conn, team, task_id)
@@ -1152,7 +1159,9 @@ class Store:
                 raise TheoremGateError(403, "agent_claim_forbidden")
             prepared = None
             if not self._gate_absent(conn, task):
-                denied, prepared = self.input_gate.prepare_claim(conn, task, actor)
+                denied, prepared = self.input_gate.prepare_claim(
+                    conn, task, actor, memory_snapshots=memory_snapshots
+                )
                 if denied is not None:
                     from .input_store import InputEligibilityError
 
@@ -1208,11 +1217,14 @@ class Store:
             return {**result, "lease_token": lease_token}
 
     def submit_task(self, team, task_id, actor, expected_version, lease_token, revision, summary):
+        memory_snapshots = self._prefetch_memory(team, task_id, "submit")
         with self._connection(write=True) as conn:
             row, task = self._fetch(conn, team, task_id)
             self._version(task, expected_version)
             self._lease(row, task, actor, lease_token)
-            decision, refusal = self._input_transition(conn, task, "submit", actor, revision)
+            decision, refusal = self._input_transition(
+                conn, task, "submit", actor, revision, memory_snapshots=memory_snapshots
+            )
             if refusal is None:
                 return self._with_decision(
                     self._submit_write(conn, team, task_id, task, actor, revision, summary),
@@ -1300,6 +1312,7 @@ class Store:
             return self._save(conn, task, actor, "updated", row["lease_hash"])
 
     def record_evidence(self, team, task_id, actor, expected_version, revision, checks):
+        memory_snapshots = self._prefetch_memory(team, task_id, "verify")
         with self._connection(write=True) as conn:
             _, task = self._fetch(conn, team, task_id)
             self._version(task, expected_version)
@@ -1308,7 +1321,9 @@ class Store:
             ids = [c["id"] for c in checks]
             if len(ids) != len(set(ids)) or not set(ids).issubset(task["required_checks"]):
                 raise TheoremGateError(422, "invalid_check_set")
-            decision, refusal = self._input_transition(conn, task, "verify", actor, revision)
+            decision, refusal = self._input_transition(
+                conn, task, "verify", actor, revision, memory_snapshots=memory_snapshots
+            )
             if refusal is None:
                 return self._with_decision(
                     self._evidence_write(conn, team, task_id, task, actor, checks), decision
@@ -1402,6 +1417,9 @@ class Store:
             raise TheoremGateError(422, "invalid_review_decision")
         if not isinstance(comment, str) or len(comment) > 4000:
             raise TheoremGateError(422, "invalid_review")
+        memory_snapshots = (
+            self._prefetch_memory(team, task_id, "approve") if decision == "approved" else None
+        )
         with self._connection(write=True) as conn:
             _, task = self._fetch(conn, team, task_id)
             self._version(task, expected_version)
@@ -1410,7 +1428,9 @@ class Store:
             # changes_requested is a negative path and is never input-gated.
             input_decision, refusal = None, None
             if decision == "approved":
-                input_decision, refusal = self._input_transition(conn, task, "approve", actor)
+                input_decision, refusal = self._input_transition(
+                    conn, task, "approve", actor, memory_snapshots=memory_snapshots
+                )
             if refusal is None:
                 return self._with_decision(
                     self._review_write(conn, team, task_id, task, actor, decision, comment),

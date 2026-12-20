@@ -348,7 +348,10 @@ def dispatch(client: Any, name: str, arguments: Any) -> tuple[dict, bool]:
         method: Callable = getattr(client, METHODS[name])
         return method(**arguments), False
     except TheoremGateClientError as exc:
-        return {"error": {"code": exc.code, "message": str(exc)}}, True
+        error_body: dict[str, Any] = {"code": exc.code, "message": str(exc)}
+        if exc.input_decision is not None:
+            error_body["input_decision"] = exc.input_decision
+        return {"error": error_body}, True
     except Exception:
         # Programming or infrastructure failure: keep details server-side only.
         logger.exception("Unexpected failure in MCP tool %r", name)

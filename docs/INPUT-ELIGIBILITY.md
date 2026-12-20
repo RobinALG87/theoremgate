@@ -26,10 +26,11 @@ change to it is reported as a warning and does not hold the transition.
 
 The check cannot infer facts a model used without declaring them. It cannot
 prove that a remote service is unchanged, that a client read a warning, or that
-work outside TheoremGate's own transitions was controlled. All sources in this
-release are local to the TheoremGate SQLite database (`local_atomic`): they are
-rechecked under the same write lock as the transition. No external provider is
-contacted.
+work outside TheoremGate's own transitions was controlled. Built-in sources
+(`task`, `policy`, `catalog`, `knowledge`) are local to the TheoremGate SQLite
+database (`local_atomic`) and rechecked under the same write lock as the
+transition. External memory providers (P3, opt-in via `input_policy` version
+`2`) are observed read-only before the write lock (`observed`).
 
 ## Configuration
 
@@ -115,7 +116,7 @@ hold. Every applicable reason is kept.
 | Outcome | Codes |
 |---|---|
 | `block` | `SOURCE_WITHDRAWN`, `SOURCE_QUARANTINED`, `SOURCE_CONFLICT`, `SOURCE_INACTIVE`, `SEPARATION_OF_DUTIES`, `BINDING_MISMATCH`, `POLICY_PROHIBITS` |
-| `hold` | `SOURCE_REVISED`, `REQUIREMENTS_CHANGED`, `POLICY_GENERATION_CHANGED`, `POLICY_GENERATION_UNKNOWN`, `MEMBERSHIP_CHANGED`, `COVERAGE_INCOMPLETE`, `SOURCE_UNAVAILABLE`, `EVIDENCE_EXPIRED`, `ATTEMPT_UNBOUND`, `PROVIDER_UNAVAILABLE`, `INPUT_CONTRACT_INVALID`, `OBSERVATION_FUTURE` |
+| `hold` | `SOURCE_REVISED`, `REQUIREMENTS_CHANGED`, `POLICY_GENERATION_CHANGED`, `POLICY_GENERATION_UNKNOWN`, `MEMBERSHIP_CHANGED`, `COVERAGE_INCOMPLETE`, `SOURCE_UNAVAILABLE`, `EVIDENCE_EXPIRED`, `ATTEMPT_UNBOUND`, `PROVIDER_UNAVAILABLE`, `ASSURANCE_INSUFFICIENT`, `INPUT_CONTRACT_INVALID`, `OBSERVATION_FUTURE` |
 
 Coverage counts mandatory requirement references only. `required_count` is
 `null` when the required set could not be fully enumerated. A requirement with
@@ -151,7 +152,10 @@ Refusals, strict and shadow responses carry `input_decision`:
 ```
 
 This is a display projection, not a credential. A client cannot supply a
-verdict, and a stored decision never authorizes a later action.
+verdict, and a stored decision never authorizes a later action. For
+`input_policy` version `2` / memory decisions, the projection may also include
+optional `assurance` and `valid_until` fields, and individual observations may
+include optional `quarantine_reason`.
 
 ## Reading current eligibility
 
@@ -198,9 +202,71 @@ To enable safely: run `shadow` first, review recorded decisions, then switch to
 restart. The mode change is recorded as a new generation. Held decisions stay in
 history and nothing is promoted.
 
+## Optional memory provider integration (P3)
+
+TheoremGate core has **zero mandatory dependency** on MnemoCore or any external
+memory engine. To bind external memory inputs, configure:
+
+1. Server-level connection and scope mappings under
+   `integrations.memory_providers` (never returned by `GET /v1/repositories`):
+   - `adapter`: allowlisted `"mnemocore_readonly"` (no arbitrary import paths).
+   - `enabled`: boolean (`false` acts as a maintenance kill-switch without
+     crashing startup; strict transitions fail closed with `PROVIDER_UNAVAILABLE`).
+   - `db_path`: optional local SQLite path opened strictly read-only (`?mode=ro` +
+     `PRAGMA query_only=ON`). Never created if missing. Note: SQLite WAL-mode
+     databases may still create `-shm`/`-wal` sidecar files on read-only open,
+     so avoid mounting the provider DB directory strictly read-only if WAL is
+     active.
+   - `timeout_seconds` (`0.1`–`10.0`), `max_depth` (`1`–`256`, default `16`).
+   - `scopes`: server-owned map `team -> repository -> purpose -> scope` (opaque
+     `scope_id` plus MnemoCore scope identifiers and explicit `memory_ids`). Missing
+     bindings for an unmapped team/repository/purpose fail closed at runtime with
+     `PROVIDER_UNAVAILABLE`, supporting intentional multi-team isolation.
+2. Repository base-only policy `input_policy` version `2` (team overrides cannot
+   alter it):
+   ```json
+   {
+     "version": 2,
+     "mode": "strict",
+     "memory_sources": [
+       {
+         "provider": "mem",
+         "purpose": "task_context",
+         "mandatory": true,
+         "required_assurance": "observed",
+         "max_observation_age_seconds": 60
+       }
+     ]
+   }
+   ```
+
+Workers never supply database paths, provider aliases, or scopes. External
+observations are collected **before** TheoremGate acquires its `BEGIN IMMEDIATE`
+write lock and are always stamped `assurance: "observed"` (an external provider
+cannot spoof `"local_atomic"`). Repositories using `memory_sources` emit
+`input-manifest/2` with 5-tuple requirement identity
+`(provider, scope, kind, source_kind, source_id)`; `input-manifest/1` rows stay
+readable and enforceable after the additive `SCHEMA_VERSION = 2` migration.
+
+Fail-closed guarantees for `mnemocore.memory-input-observation/1`:
+- Unknown schemas, statuses, reason codes, quarantine codes, duplicate IDs, or
+  invalid tri-state values fail closed as `INPUT_CONTRACT_INVALID` (hold).
+- Regressing `journal_seq` cursors fail closed as `PROVIDER_UNAVAILABLE` (hold).
+- Bare `revalidated=True` with `review_current!=True` or changed eligibility
+  fails closed as `SOURCE_REVISED` (hold).
+- Absent, erased, and cross-scope records map identically to opaque `unknown` /
+  `SOURCE_UNAVAILABLE` without leaking memory content, paths, or exception text.
+- If `required_assurance` is `"local_atomic"` and a provider is `"observed"`,
+  the transition is held with `ASSURANCE_INSUFFICIENT`.
+- **Cross-database race boundary:** Between the provider's read snapshot and
+  TheoremGate's SQLite commit, the external provider may mutate. This is an
+  inherent limit of `observed` cross-DB assurance; use short
+  `max_observation_age_seconds`, keep `release_authorized=false`, and never
+  treat an `observed` snapshot as a distributed ACID lock.
+
 ## Not in this release
 
-There is no external memory provider, no cross-database snapshot, no
-idempotency key on transitions (retries fail safely with `stale_version`), no
-notification-driven invalidation and no browser UI panel. These are separate,
-later slices.
+There is no verifier-side evidence attestation binding (P4), no mediated-tool
+proxy gate (P5), no idempotency key on transitions (retries fail safely with
+`stale_version`), no notification-driven invalidation and no browser UI panel.
+These are separate, later slices.

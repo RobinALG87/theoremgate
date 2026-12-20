@@ -17,7 +17,9 @@ from typing import Any
 
 SCHEMA = "work-input-decision/1"
 POLICY_VERSION = 1
+POLICY_VERSIONS = (1, 2)
 MODES = ("off", "shadow", "strict")
+ASSURANCES = frozenset({"local_atomic", "observed"})
 ACTIONS = {"claim", "submit", "verify", "approve", "act_on_approval", "view"}
 OUTCOMES = ("eligible", "hold", "block")
 
@@ -66,6 +68,7 @@ BLOCK_REASONS = {
     "SOURCE_WITHDRAWN",
 }
 HOLD_REASONS = {
+    "ASSURANCE_INSUFFICIENT",
     "ATTEMPT_UNBOUND",
     "COVERAGE_INCOMPLETE",
     "EVIDENCE_EXPIRED",
@@ -81,9 +84,56 @@ HOLD_REASONS = {
 }
 REASONS = BLOCK_REASONS | HOLD_REASONS
 
-REQUIREMENT_KINDS = {"task", "policy", "catalog", "knowledge"}
+REQUIREMENT_KINDS = {"task", "policy", "catalog", "knowledge", "memory"}
 REQUIREMENT_FIELDS = {"id", "kind", "logical_id", "revision", "mandatory"}
-OBSERVATION_FIELDS = {"id", "status", "reason", "observed_at", "valid_until"}
+REQUIREMENT_FIELDS_V2 = REQUIREMENT_FIELDS | {"provider", "scope", "source_kind", "source_id"}
+OPTIONAL_REQUIREMENT_V2_FIELDS = {
+    "eligibility_generation",
+    "origin_ref",
+    "dependency_revision",
+    "review_ref",
+    "journal_seq",
+    "max_observation_age_seconds",
+    "required_assurance",
+}
+OBSERVATION_FIELDS = {
+    "id",
+    "status",
+    "reason",
+    "observed_at",
+    "valid_until",
+    "assurance",
+    "quarantine_reason",
+}
+QUARANTINE_REASONS = frozenset(
+    {
+        "withdrawn",
+        "disputed",
+        "incorrect",
+        "expired",
+        "unsafe",
+        "security",
+        "privacy",
+        "unspecified",
+    }
+)
+MAX_MEMORY_SOURCES = 16
+MAX_OBSERVATION_AGE_SECONDS = 86400.0
+MEMORY_SOURCE_FIELDS = {
+    "provider",
+    "purpose",
+    "mandatory",
+    "required_assurance",
+    "max_observation_age_seconds",
+    "on_unavailable",
+}
+REQUIRED_MEMORY_SOURCE_FIELDS = {
+    "provider",
+    "purpose",
+    "mandatory",
+    "required_assurance",
+    "max_observation_age_seconds",
+}
 BINDING_FIELDS = {
     "team",
     "repository",
@@ -98,6 +148,7 @@ REQUIRED_BINDING_FIELDS = {"team", "repository", "task", "task_version"}
 MAX_REQUIREMENTS = 2000
 CLOCK_TOLERANCE_SECONDS = 5.0
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}")
+SOURCE_ID_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,160}")
 
 
 class InputContractError(ValueError):
@@ -121,15 +172,79 @@ def _identifier(value: Any) -> bool:
     return isinstance(value, str) and bool(IDENTIFIER.fullmatch(value))
 
 
+def _source_id(value: Any) -> bool:
+    return isinstance(value, str) and bool(SOURCE_ID_PATTERN.fullmatch(value))
+
+
+def _validate_memory_sources(sources: Any) -> list[dict[str, Any]]:
+    if not isinstance(sources, list) or len(sources) > MAX_MEMORY_SOURCES:
+        raise ValueError("input_policy.memory_sources must be a bounded list")
+    normalized: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for raw in sources:
+        if not isinstance(raw, dict):
+            raise ValueError("input_policy.memory_sources entries must be objects")
+        if set(raw) - MEMORY_SOURCE_FIELDS:
+            raise ValueError("Unknown input_policy.memory_sources fields")
+        if not REQUIRED_MEMORY_SOURCE_FIELDS.issubset(raw):
+            raise ValueError("Incomplete input_policy.memory_sources entry")
+        provider = raw["provider"]
+        purpose = raw["purpose"]
+        if not _identifier(provider) or provider == "theoremgate":
+            raise ValueError("Invalid memory source provider")
+        if not _identifier(purpose):
+            raise ValueError("Invalid memory source purpose")
+        if not isinstance(raw["mandatory"], bool):
+            raise ValueError("memory_sources.mandatory must be a boolean")
+        assurance = raw["required_assurance"]
+        if assurance not in ASSURANCES:
+            raise ValueError("memory_sources.required_assurance must be observed or local_atomic")
+        max_age = raw["max_observation_age_seconds"]
+        if not _is_time(max_age) or max_age <= 0 or max_age > MAX_OBSERVATION_AGE_SECONDS:
+            raise ValueError("memory_sources.max_observation_age_seconds must be in (0, 86400]")
+        on_unavail = raw.get("on_unavailable", "hold")
+        if on_unavail != "hold":
+            raise ValueError("memory_sources.on_unavailable may only be 'hold'")
+        key = (provider, purpose)
+        if key in seen:
+            raise ValueError("Duplicate memory source (provider, purpose)")
+        seen.add(key)
+        entry: dict[str, Any] = {
+            "provider": provider,
+            "purpose": purpose,
+            "mandatory": raw["mandatory"],
+            "required_assurance": assurance,
+            "max_observation_age_seconds": float(max_age),
+        }
+        if "on_unavailable" in raw:
+            entry["on_unavailable"] = on_unavail
+        normalized.append(entry)
+    return normalized
+
+
 def validate_input_policy(value: Any) -> dict[str, Any]:
     """Validate the versioned, opt-in repository ``input_policy`` block."""
-    if not isinstance(value, dict) or set(value) - {"version", "mode"}:
-        raise ValueError("Unknown input_policy fields")
-    if not _is_int(value.get("version")) or value["version"] != POLICY_VERSION:
+    if not isinstance(value, dict):
+        raise ValueError("input_policy must be an object")
+    version = value.get("version")
+    if not _is_int(version) or version not in POLICY_VERSIONS:
         raise ValueError("Unsupported input_policy version")
+    if version == 1:
+        if set(value) - {"version", "mode"}:
+            raise ValueError("Unknown input_policy fields")
+        if value.get("mode") not in MODES:
+            raise ValueError("input_policy.mode must be off, shadow or strict")
+        return {"version": 1, "mode": value["mode"]}
+    if set(value) - {"version", "mode", "memory_sources"}:
+        raise ValueError("Unknown input_policy fields")
     if value.get("mode") not in MODES:
         raise ValueError("input_policy.mode must be off, shadow or strict")
-    return {"version": value["version"], "mode": value["mode"]}
+    if "memory_sources" not in value:
+        raise ValueError("input_policy version 2 requires memory_sources")
+    sources = _validate_memory_sources(value["memory_sources"])
+    if not sources:
+        raise ValueError("input_policy.memory_sources must be non-empty for version 2")
+    return {"version": 2, "mode": value["mode"], "memory_sources": sources}
 
 
 def _validate_binding(binding: Any) -> None:
@@ -154,8 +269,18 @@ def _validate_requirements(requirements: Any) -> dict[str, dict[str, Any]]:
     if not isinstance(requirements, list) or len(requirements) > MAX_REQUIREMENTS:
         raise InputContractError("invalid requirement list")
     indexed: dict[str, dict[str, Any]] = {}
+    identities: list[tuple[str, ...]] = []
     for item in requirements:
-        if not isinstance(item, dict) or set(item) != REQUIREMENT_FIELDS:
+        if not isinstance(item, dict):
+            raise InputContractError("invalid requirement fields")
+        keys = set(item)
+        if keys == REQUIREMENT_FIELDS:
+            is_v2 = False
+        elif REQUIREMENT_FIELDS_V2.issubset(keys) and not (
+            keys - REQUIREMENT_FIELDS_V2 - OPTIONAL_REQUIREMENT_V2_FIELDS
+        ):
+            is_v2 = True
+        else:
             raise InputContractError("invalid requirement fields")
         if (
             not _identifier(item["id"])
@@ -167,10 +292,49 @@ def _validate_requirements(requirements: Any) -> dict[str, dict[str, Any]]:
             or not isinstance(item["mandatory"], bool)
         ):
             raise InputContractError("invalid requirement")
+        if is_v2:
+            if (
+                not _identifier(item["provider"])
+                or not _identifier(item["scope"])
+                or not _identifier(item["source_kind"])
+                or not _source_id(item["source_id"])
+            ):
+                raise InputContractError("invalid requirement identity")
+            if item.get("required_assurance") is not None and (
+                item["required_assurance"] not in ASSURANCES
+            ):
+                raise InputContractError("invalid required_assurance")
+            max_age = item.get("max_observation_age_seconds")
+            if max_age is not None and (
+                not _is_time(max_age) or max_age <= 0 or max_age > MAX_OBSERVATION_AGE_SECONDS
+            ):
+                raise InputContractError("invalid max_observation_age_seconds")
+            for int_key in ("journal_seq", "eligibility_generation"):
+                val = item.get(int_key)
+                if val is not None and (not _is_int(val) or val < 0):
+                    raise InputContractError(f"invalid {int_key}")
+            for str_key in ("origin_ref", "dependency_revision", "review_ref"):
+                val = item.get(str_key)
+                if val is not None and (
+                    not isinstance(val, str) or "\x00" in val or len(val) > 256
+                ):
+                    raise InputContractError(f"invalid {str_key}")
+            identities.append(
+                (
+                    item["provider"],
+                    item["scope"],
+                    item["kind"],
+                    item["source_kind"],
+                    item["source_id"],
+                )
+            )
+        else:
+            if item["kind"] == "memory":
+                raise InputContractError("memory requirement requires v2 identity fields")
+            identities.append((item["kind"], item["logical_id"]))
         if item["id"] in indexed:
             raise InputContractError("duplicate requirement")
         indexed[item["id"]] = item
-    identities = [(item["kind"], item["logical_id"]) for item in indexed.values()]
     if len(set(identities)) != len(identities):
         raise InputContractError("duplicate requirement identity")
     return indexed
@@ -196,6 +360,14 @@ def _validate_observations(observations: Any, requirements: dict[str, Any]) -> d
         if "valid_until" in item and item["valid_until"] is not None:
             if not _is_time(item["valid_until"]):
                 raise InputContractError("invalid observation expiry")
+            if item["valid_until"] < item["observed_at"]:
+                raise InputContractError("observation expires before observed_at")
+        assurance = item.get("assurance")
+        if assurance is not None and assurance not in ASSURANCES:
+            raise InputContractError("unknown observation assurance")
+        quarantine_reason = item.get("quarantine_reason")
+        if quarantine_reason is not None and quarantine_reason not in QUARANTINE_REASONS:
+            raise InputContractError("unknown quarantine reason")
         reason = item.get("reason")
         if reason is not None and reason not in REASONS:
             raise InputContractError("unknown reason code")
@@ -241,39 +413,77 @@ def assess_inputs(
     unchecked: list[str] = []
     optional_total = 0
     optional_checked = 0
+    mandatory_assurances: list[str] = []
+    mandatory_expiries: list[float] = []
+    saw_assurance_or_expiry = False
     for requirement_id in sorted(required):
         requirement = required[requirement_id]
         observation = observed.get(requirement_id)
         status = observation["status"] if observation else "unknown"
         reason = observation.get("reason") if observation else None
+        extra_reasons: list[str] = []
+        assurance = observation.get("assurance") if observation else None
+        valid_until = observation.get("valid_until") if observation else None
+        quarantine_reason = observation.get("quarantine_reason") if observation else None
+        if assurance is not None or valid_until is not None:
+            saw_assurance_or_expiry = True
         if observation is not None:
+            is_block = status in {"quarantined", "revoked", "conflict", "inactive"} or (
+                reason in BLOCK_REASONS
+            )
             if observation["observed_at"] > now + CLOCK_TOLERANCE_SECONDS:
-                status, reason = "unknown", "OBSERVATION_FUTURE"
+                if is_block:
+                    extra_reasons.append("OBSERVATION_FUTURE")
+                else:
+                    status, reason = "unknown", "OBSERVATION_FUTURE"
             elif (
-                observation.get("valid_until") is not None
-                and observation["valid_until"] <= now
+                valid_until is not None
+                and valid_until <= now
                 and status in {"current", "revalidated"}
             ):
                 status, reason = "expired", None
+            elif (
+                requirement.get("max_observation_age_seconds") is not None
+                and (now - observation["observed_at"]) > requirement["max_observation_age_seconds"]
+                and status in {"current", "revalidated"}
+            ):
+                status, reason = "expired", None
+            if (
+                requirement.get("required_assurance") == "local_atomic"
+                and assurance != "local_atomic"
+            ):
+                extra_reasons.append("ASSURANCE_INSUFFICIENT")
         # A requirement nobody observed is a coverage gap, not a provider verdict.
         code = reason or (STATE_REASON.get(status) if observation is not None else None)
         entry: dict[str, Any] = {"id": requirement_id, "kind": requirement["kind"]}
         entry["status"] = status
         if code:
             entry["reason"] = code
+        if quarantine_reason is not None:
+            entry["quarantine_reason"] = quarantine_reason
+        if assurance is not None:
+            entry["assurance"] = assurance
+        if valid_until is not None:
+            entry["valid_until"] = float(valid_until)
         if requirement["mandatory"]:
             projected.append(entry)
-            if status in CONCLUSIVE:
+            if status in CONCLUSIVE and "ASSURANCE_INSUFFICIENT" not in extra_reasons:
                 checked.add(requirement_id)
             else:
                 unchecked.append(requirement_id)
             if code:
                 reasons.add(code)
+            reasons.update(extra_reasons)
+            if assurance is not None:
+                mandatory_assurances.append(assurance)
+            if valid_until is not None:
+                mandatory_expiries.append(float(valid_until))
         else:
             optional_total += 1
             optional_checked += status in CONCLUSIVE
             if code:
                 warnings.add(code)
+            warnings.update(extra_reasons)
             projected.append({**entry, "optional": True})
 
     mandatory_total = sum(1 for item in required.values() if item["mandatory"])
@@ -286,7 +496,7 @@ def assess_inputs(
         outcome = "hold"
     else:
         outcome = "eligible"
-    return {
+    result: dict[str, Any] = {
         "schema": SCHEMA,
         "binding": dict(binding),
         "action": action,
@@ -306,6 +516,14 @@ def assess_inputs(
         "outcome": outcome,
         "release_authorized": False,
     }
+    if saw_assurance_or_expiry:
+        if mandatory_assurances:
+            result["assurance"] = (
+                "observed" if "observed" in mandatory_assurances else "local_atomic"
+            )
+        if mandatory_expiries:
+            result["valid_until"] = min(mandatory_expiries)
+    return result
 
 
 # --------------------------------------------------------------------- display
@@ -318,6 +536,7 @@ _HEADLINES = {
     "SEPARATION_OF_DUTIES": "Stop. The same identity cannot perform this step for its own attempt.",
     "BINDING_MISMATCH": "Stop. The attempt binding does not match this task.",
     "POLICY_PROHIBITS": "Stop. Repository policy prohibits this action.",
+    "ASSURANCE_INSUFFICIENT": "Held. Provider assurance is weaker than repository policy requires.",
     "ATTEMPT_UNBOUND": "Held. This attempt has no input binding.",
     "POLICY_GENERATION_CHANGED": "Held. Repository policy changed after this attempt started.",
     "POLICY_GENERATION_UNKNOWN": "Held. The repository policy generation cannot be established.",

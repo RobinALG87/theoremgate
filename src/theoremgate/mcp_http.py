@@ -36,7 +36,13 @@ class ServiceAdapter:
         try:
             return method(self.user, *args, **kwargs)
         except TheoremGateError as exc:
-            raise TheoremGateClientError(exc.status, exc.code.upper(), exc.code) from exc
+            decision = getattr(exc, "decision", None)
+            raise TheoremGateClientError(
+                exc.status,
+                exc.code.upper(),
+                exc.code,
+                input_decision=decision,
+            ) from exc
 
     def default_team(self):
         teams = self.user.get("teams", [])

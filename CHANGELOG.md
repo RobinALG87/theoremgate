@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Optional memory provider adapter (P3)
+
+- Added stdlib-only `memory_adapter.py` with lazy, zero-startup-import `MnemoCoreObservationAdapter` mapping `mnemocore.memory-input-observation/1` strictly and fail-closed (`assurance="observed"`, regressing `journal_seq` rejection, tri-state `None` preservation, `review_current` gating, opaque cross-scope/unavailable handling, chunking up to 1,000 IDs, and zero content/path/exception leakage).
+- Extended `input_policy.py` with version `2` (`memory_sources`), `ASSURANCE_INSUFFICIENT`, `max_observation_age_seconds`, `valid_until < observed_at` rejection, future-timestamp block preservation, and optional decision-level `assurance`/`valid_until` projections while keeping v1 configs and response shapes unchanged.
+- Upgraded `input_store.py` (`SCHEMA_VERSION = 2`) with idempotent additive migration preserving `input-manifest/1` rows, `input-manifest/2` 5-tuple requirement identity, external snapshot prefetching outside `BEGIN IMMEDIATE`, and server-owned `integrations.memory_providers` hidden from `GET /v1/repositories`.
+- Preserved `input_decision` on remote MCP refusals in `mcp_http.py` (`ServiceAdapter._call`) and `mcp_tools.py` (`dispatch`).
+
 ## 0.5.0b2 - Input eligibility P0/P1 beta (2026-12-20)
 
 ### Input eligibility (opt-in)

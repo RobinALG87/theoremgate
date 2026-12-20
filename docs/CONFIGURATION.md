@@ -60,7 +60,7 @@ A map from repository identifier to policy. Repository identifiers are what task
 | `default_tags` | no | up to 16 tags | Applied before the creator's tags. A creator's `claude:` routing tag replaces a default one. |
 | `skills` | no | up to 16 identifiers | Skill names the brief tells the worker to load, for example from a reviewed skill library. |
 | `environment` | no/null | Strict profile with `id`, `version`, `os`, `toolchain`, non-empty `build` and `test`, and optional `start`/`limitations` lists (each max 16; commands max 2000 characters). | Reference material shown in briefs with a deterministic digest. The theoremgate never executes these commands; an absent profile says nothing about environment readiness. |
-| `input_policy` | no | Exactly `{"version": 1, "mode": "off" \| "shadow" \| "strict"}`. Base policy only; team overrides cannot set it. | Opt-in input eligibility for claim, submit, evidence and approval. See [Input eligibility](INPUT-ELIGIBILITY.md). Absent means legacy, advisory behaviour. |
+| `input_policy` | no | Version `1`: `{"version": 1, "mode": "off" \| "shadow" \| "strict"}`. Version `2`: adds non-empty `memory_sources` referencing server-owned `integrations.memory_providers`. Base policy only; team overrides cannot set it. | Opt-in input eligibility for claim, submit, evidence and approval. See [Input eligibility](INPUT-ELIGIBILITY.md). Absent means legacy, advisory behaviour. |
 
 Unknown fields are rejected so that a typo cannot silently weaken a policy.
 
@@ -161,6 +161,10 @@ Posts a pull request status when a task is verified or reviewed, and accepts an 
 | `pat_env` | Environment variable holding a Personal Access Token scoped to `Code (status)`. Resolved at startup like `signing_secret_env`. |
 | `status_context` | The PR status `context.name` (default `ai-verify-theoremgate`). |
 | `service_hook_secret_env` | Environment variable holding the shared secret configured as a custom HTTP header on the Azure DevOps webhook subscription. Optional; without it, `POST /connectors/azure-devops/hooks` is not mounted. |
+
+### `integrations.memory_providers` (optional, P3)
+
+Server-owned registry of optional read-only external memory providers referenced by repository `input_policy` version `2` (`memory_sources`). Never exposed by `GET /v1/repositories`. Each alias maps to a closed object with `adapter` (`"mnemocore_readonly"`), `enabled`, `db_path` (required when `enabled` is `true` for the default adapter; resolved relative to `config.json`, opened read-only only, never created), `timeout_seconds` (`0.1`–`10.0`), `max_depth` (`1`–`256`), and `scopes` (`team -> repository -> purpose -> scope`; entries require `memory_ids` for complete enumeration). See [INPUT-ELIGIBILITY.md](INPUT-ELIGIBILITY.md) for the full contract.
 
 ## `rate_limits`
 

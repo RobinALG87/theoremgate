@@ -52,7 +52,25 @@ def _identifier_list(values: Any, pattern: re.Pattern[str] = IDENTIFIER, limit: 
 
 IDENTITY_FIELDS = {"token_sha256", "actor", "teams", "role", "kind", "expires_at"}
 NOTIFICATION_FIELDS = {"slack_webhook"}
-INTEGRATION_FIELDS = {"azure_devops"}
+INTEGRATION_FIELDS = {"azure_devops", "memory_providers"}
+MEMORY_PROVIDER_FIELDS = {
+    "adapter",
+    "enabled",
+    "db_path",
+    "timeout_seconds",
+    "max_depth",
+    "scopes",
+}
+MEMORY_SCOPE_OBJECT_FIELDS = {
+    "scope_id",
+    "user_id",
+    "agent_id",
+    "tenant_id",
+    "project_id",
+    "session_id",
+    "memory_ids",
+}
+ALLOWED_MEMORY_ADAPTERS = {"mnemocore_readonly"}
 RATE_LIMIT_FIELDS = {"per_identity_per_minute"}
 SLACK_FIELDS = {"signing_secret", "bindings"}
 SLACK_BINDING_FIELDS = {"workspace_id", "channel_id", "user_id", "team", "actor", "role"}
@@ -178,9 +196,111 @@ def _validate_notifications(notifications: dict) -> None:
             raise ValueError("Notification webhooks must use HTTPS")
 
 
+def _validate_memory_providers(providers: Any) -> None:
+    if not isinstance(providers, dict):
+        raise ValueError("integrations.memory_providers must be an object")
+    for alias, cfg in providers.items():
+        if not isinstance(alias, str) or not IDENTIFIER.fullmatch(alias) or alias == "theoremgate":
+            raise ValueError("Invalid memory provider alias")
+        if not isinstance(cfg, dict) or set(cfg) - MEMORY_PROVIDER_FIELDS:
+            raise ValueError("Unknown memory provider fields")
+        if cfg.get("adapter") not in ALLOWED_MEMORY_ADAPTERS:
+            raise ValueError("Unsupported memory provider adapter")
+        if not isinstance(cfg.get("enabled"), bool):
+            raise ValueError("memory_providers.enabled must be a boolean")
+        db_path = cfg.get("db_path")
+        if db_path is not None:
+            if not isinstance(db_path, str) or not db_path.strip() or "\x00" in db_path:
+                raise ValueError("Invalid memory provider db_path")
+        elif cfg["adapter"] == "mnemocore_readonly" and cfg["enabled"] is True:
+            raise ValueError("Enabled mnemocore_readonly provider requires db_path")
+        timeout = cfg.get("timeout_seconds", 5.0)
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, int | float)
+            or not math.isfinite(timeout)
+            or not 0.1 <= timeout <= 10.0
+        ):
+            raise ValueError("memory_providers.timeout_seconds must be in [0.1, 10.0]")
+        max_depth = cfg.get("max_depth", 16)
+        if (
+            isinstance(max_depth, bool)
+            or not isinstance(max_depth, int)
+            or not 1 <= max_depth <= 256
+        ):
+            raise ValueError("memory_providers.max_depth must be an integer in [1, 256]")
+        scopes = cfg.get("scopes")
+        if not isinstance(scopes, dict):
+            raise ValueError("memory_providers.scopes must be an object")
+        from .input_policy import SOURCE_ID_PATTERN
+
+        for team, repo_map in scopes.items():
+            if not isinstance(team, str) or not IDENTIFIER.fullmatch(team):
+                raise ValueError("Invalid memory scope team")
+            if not isinstance(repo_map, dict):
+                raise ValueError("memory scope team map must be an object")
+            for repo, purpose_map in repo_map.items():
+                if not isinstance(repo, str) or not IDENTIFIER.fullmatch(repo):
+                    raise ValueError("Invalid memory scope repository")
+                if not isinstance(purpose_map, dict):
+                    raise ValueError("memory scope repository map must be an object")
+                seen_scope_ids: set[str] = set()
+                for purpose, scope_val in purpose_map.items():
+                    if not isinstance(purpose, str) or not IDENTIFIER.fullmatch(purpose):
+                        raise ValueError("Invalid memory scope purpose")
+                    if isinstance(scope_val, str):
+                        if not IDENTIFIER.fullmatch(scope_val):
+                            raise ValueError("Invalid memory scope identifier")
+                        resolved_scope_id = scope_val
+                    elif isinstance(scope_val, dict):
+                        if set(scope_val) - MEMORY_SCOPE_OBJECT_FIELDS:
+                            raise ValueError("Unknown memory scope object fields")
+                        scope_id = scope_val.get("scope_id")
+                        if not isinstance(scope_id, str) or not IDENTIFIER.fullmatch(scope_id):
+                            raise ValueError("Invalid memory scope_id")
+                        resolved_scope_id = scope_id
+                        for opt_key in (
+                            "user_id",
+                            "agent_id",
+                            "tenant_id",
+                            "project_id",
+                            "session_id",
+                        ):
+                            val = scope_val.get(opt_key)
+                            if val is not None and (
+                                not isinstance(val, str)
+                                or not val.strip()
+                                or "\x00" in val
+                                or len(val) > 256
+                            ):
+                                raise ValueError(f"Invalid memory scope {opt_key}")
+                        if "memory_ids" in scope_val:
+                            mids = scope_val["memory_ids"]
+                            if (
+                                not isinstance(mids, list)
+                                or len(mids) > 1000
+                                or any(
+                                    not isinstance(m, str) or not SOURCE_ID_PATTERN.fullmatch(m)
+                                    for m in mids
+                                )
+                            ):
+                                raise ValueError("Invalid memory scope memory_ids")
+                    else:
+                        raise ValueError("memory scope entry must be an identifier or object")
+                    if resolved_scope_id in seen_scope_ids:
+                        raise ValueError(
+                            f"Duplicate scope_id {resolved_scope_id!r} across purposes "
+                            f"for provider {alias!r} ({team}/{repo})"
+                        )
+                    seen_scope_ids.add(resolved_scope_id)
+
+
 def _validate_integrations(integrations: dict) -> None:
     if set(integrations) - INTEGRATION_FIELDS:
         raise ValueError("Unknown integration fields")
+    memory_providers = integrations.get("memory_providers")
+    if memory_providers is not None:
+        _validate_memory_providers(memory_providers)
     ado = integrations.get("azure_devops")
     if ado is None:
         return
@@ -269,6 +389,16 @@ class Settings(BaseModel):
         _validate_notifications(self.notifications)
         _validate_integrations(self.integrations)
         _validate_rate_limits(self.rate_limits)
+        memory_providers = self.integrations.get("memory_providers") or {}
+        for repo_name, repo_policy in self.repositories.items():
+            ip = repo_policy.get("input_policy")
+            if isinstance(ip, dict) and ip.get("version") == 2:
+                for src in ip.get("memory_sources", []):
+                    alias = src["provider"]
+                    if alias not in memory_providers:
+                        raise ValueError(
+                            f"Repository {repo_name!r} references unknown memory provider {alias!r}"
+                        )
         return self
 
     def repository_policy(self, name: str, team: str) -> dict:
@@ -342,6 +472,13 @@ def load_settings(path: str | Path) -> Settings:
     if ado is not None:
         _resolve_env(ado, "pat", "pat")
         _resolve_env(ado, "service_hook_secret", "service_hook_secret")
+    memory_providers = data.get("integrations", {}).get("memory_providers")
+    if isinstance(memory_providers, dict):
+        for cfg in memory_providers.values():
+            if isinstance(cfg, dict) and isinstance(cfg.get("db_path"), str):
+                raw_db = cfg["db_path"].strip()
+                if raw_db and "\x00" not in raw_db and not Path(raw_db).is_absolute():
+                    cfg["db_path"] = str((path.parent / raw_db).resolve())
     return Settings.model_validate(data)
 
 

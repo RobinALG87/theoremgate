@@ -16,7 +16,7 @@ import pytest
 from theoremgate.client import TheoremGateClient, TheoremGateClientError
 from theoremgate.config import Settings
 from theoremgate.input_policy import assess_inputs
-from theoremgate.input_store import InputEligibilityError
+from theoremgate.input_store import SCHEMA_VERSION, InputEligibilityError
 from theoremgate.service import TheoremGateService
 from theoremgate.store import Store, TheoremGateError
 
@@ -198,7 +198,10 @@ def test_f4_incompatible_schema_refuses_off_config_when_recorded_mode_is_strict(
     task = svc1.create_task(admin, "alpha", "Strict DB task", "demo", SHA)
 
     with svc1.store._connection(write=True) as conn:
-        conn.execute("UPDATE input_eligibility_meta SET value='2' WHERE key='schema_version'")
+        conn.execute(
+            "UPDATE input_eligibility_meta SET value=? WHERE key='schema_version'",
+            (str(SCHEMA_VERSION + 1),),
+        )
 
     svc2 = _svc(_settings(tmp_path, mode="off"))
     assert svc2.input_gate.available is False
@@ -232,7 +235,10 @@ def test_f6_view_on_off_repo_does_not_503_or_fake_policy_hold(tmp_path: Path):
     assert "POLICY_GENERATION_UNKNOWN" not in view["decision"]["reason_codes"]
 
     with svc.store._connection(write=True) as conn:
-        conn.execute("UPDATE input_eligibility_meta SET value='2' WHERE key='schema_version'")
+        conn.execute(
+            "UPDATE input_eligibility_meta SET value=? WHERE key='schema_version'",
+            (str(SCHEMA_VERSION + 1),),
+        )
     svc2 = _svc(_settings(tmp_path, mode="off"))
     view2 = svc2.eligibility(worker, "alpha", task["id"])
     assert view2["mode"] == "off"

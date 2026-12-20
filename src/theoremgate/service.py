@@ -19,6 +19,7 @@ from .config import Settings
 from .delivery import DeliveryStore
 from .delivery_service import DeliveryService
 from .input_store import InputGate
+from .memory_adapter import MemoryAdapter, build_memory_adapters
 from .notify import Notifier
 from .profiles import environment_digest
 from .store import CLAUDE_TAGS, ROUTING_TAGS, Store, TheoremGateError
@@ -107,11 +108,15 @@ class TheoremGateService:
         store: Store,
         notifier: Notifier | None = None,
         ado: AdoClient | None = None,
+        memory_adapters: dict[str, MemoryAdapter] | None = None,
     ):
         self.settings = settings
         self.store = store
         self.notifier = notifier or Notifier(None)
         self.ado = ado or AdoClient(None)
+        self.memory_adapters: dict[str, MemoryAdapter] = (
+            build_memory_adapters(settings) if memory_adapters is None else dict(memory_adapters)
+        )
         self.context_service = ContextService(store, settings, DEFINITION_OF_DONE)
         self.rate_limiter = RateLimiter(
             settings.rate_limits.get("per_identity_per_minute", DEFAULT_RATE_LIMIT_PER_MINUTE)
@@ -120,7 +125,13 @@ class TheoremGateService:
         self.work_items = AdoContextService(self)
         self.context_service.work_item_reader = self.work_items.cached
         # One gate per Store; every transport reaches it through the Store methods.
-        self.input_gate = InputGate(settings, store, self.context_service, DEFINITION_OF_DONE)
+        self.input_gate = InputGate(
+            settings,
+            store,
+            self.context_service,
+            DEFINITION_OF_DONE,
+            memory_adapters=self.memory_adapters,
+        )
 
     # -------------------------------------------------------------- authorisation
 

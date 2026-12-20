@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import logging
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -197,11 +198,20 @@ def create_app(settings: Settings) -> FastAPI:
         try:
             yield
         finally:
-            # The app owns its delivery pools: close both terminally on shutdown.
+            # The app owns its delivery pools and optional memory adapters.
             try:
                 owned.state.notifier.close()
             finally:
-                owned.state.ado.close()
+                try:
+                    owned.state.ado.close()
+                finally:
+                    for adapter in getattr(owned.state, "memory_adapters", {}).values():
+                        try:
+                            adapter.close()
+                        except Exception as exc:
+                            logging.getLogger(__name__).warning(
+                                "memory adapter close failed (%s)", type(exc).__name__
+                            )
 
     app = FastAPI(
         lifespan=lifespan,
@@ -221,6 +231,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.service = service
     app.state.notifier = notifier
     app.state.ado = ado_client
+    app.state.memory_adapters = service.memory_adapters
     app.state.request_metrics = request_metrics
 
     @app.exception_handler(TheoremGateError)
