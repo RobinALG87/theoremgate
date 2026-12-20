@@ -1,7 +1,7 @@
 name: theoremgate
 
 x-theoremgate-image: &theoremgate-image
-  image: theoremgate:0.5.0b1
+  image: theoremgate:0.5.0b2
   build:
     context: ..
 

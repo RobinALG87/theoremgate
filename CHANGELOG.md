@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0b2 - Input eligibility P0/P1 beta (2026-12-20)
+
 ### Input eligibility (opt-in)
 
 - Repositories can set `input_policy: {"version": 1, "mode": "off" | "shadow" | "strict"}`. Absent or `off` keeps the previous advisory behaviour and response shapes.
@@ -11,6 +13,9 @@
 - Strict mode enforces per-attempt separation of duties: the claimant cannot verify or approve, and the verifier cannot approve.
 - New `rework` command, read-only `eligibility` and `input-decisions` endpoints, and the read-only `theoremgate_eligibility` MCP tool.
 - Unsupported newer input schema, or a strict database opened without the gate, fails closed with 503 `input_gate_unavailable` for strict repositories only.
+- Independent P0/P1 review hardening: optional-to-mandatory knowledge promotion triggers `MEMBERSHIP_CHANGED`, malformed manifests record `INPUT_CONTRACT_INVALID` instead of raising 500, `view()` checks the latest policy generation without false `eligible` on unobserved A->B->A reverts, `valid_until` expiry preserves conclusive `block` outcomes, `held_evidence` is capped at 20 entries per attempt, and `TheoremGateClientError` preserves `input_decision`.
+
+## 0.5.0b1 - Public beta (2026-12-19)
 
 ### Independent review fixes (independent review of `c05aae6`)
 

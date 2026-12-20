@@ -1,6 +1,6 @@
 # Verification record
 
-- **Package:** TheoremGate 0.5.0b1
+- **Package:** TheoremGate 0.5.0b2
 - **Record created:** 2026-12-17 UTC
 - **Last rebrand verification:** 2026-12-18 UTC
 - **Last hardening verification:** 2026-12-19 UTC (independent review + production-readiness hardening + Linux/.NET + Docker/backup-restore drill)
@@ -8,6 +8,13 @@
 - **Status:** hardened release candidate for controlled self-hosted pilot; external tenant tests, third-party security review, and pilot remain before broad production claims
 
 This record contains only checks executed in this clean-room workspace.
+
+## Input Eligibility P0/P1 & `0.5.0b2` release verification (2026-12-20)
+
+| Check | Environment / Command | Result |
+|---|---|---|
+| GitHub Actions CI matrix (`3d279e6`) | Ubuntu + Windows, Python 3.12 + 3.13, `THEOREMGATE_REQUIRE_DOTNET=1`, Ruff, Mypy, Bandit, Privacy, Secrets, Docs, Coverage, Wheel smoke | **4/4 jobs passed** (`success`). |
+| Local review & F1–F9 fixes (Windows 11, CPython 3.12.10) | Full `pytest` + coverage + 9/9 fail-before/pass-after regression tests in `tests/test_input_eligibility_review_fixes.py` | **603 passed, 5 skipped, 1 xfailed**; **89% coverage**. |
 
 ## Final independent review & cleanup verification (2026-12-19)
 

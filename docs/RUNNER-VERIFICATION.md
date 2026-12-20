@@ -24,5 +24,5 @@ docker run --rm --init --network=none --read-only \
   --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --pids-limit=64 --memory=512m --cpus=1 \
   --cap-drop=ALL --security-opt=no-new-privileges:true \
-  theoremgate:0.5.0b1 <reviewed-command>
+  theoremgate:0.5.0b2 <reviewed-command>
 ```
