@@ -17,7 +17,7 @@ Base path: the service root. All routes except `/healthz`, `/readyz` and `/` req
 
 | Method | Path | Auth | Returns |
 |---|---|---|---|
-| GET | `/healthz` | none | `{"status": "ok", "version": "0.3.1"}` |
+| GET | `/healthz` | none | `{"status": "ok", "version": "0.5.0b1"}` |
 | GET | `/readyz` | none | `{"status": "ready"}` or 503 when the database is unavailable |
 | GET | `/v1/me` | any | `{"actor", "role", "teams", "kind"}` |
 | GET | `/v1/repositories` | any | `{"repositories": {...policies...}}` |
