@@ -1,13 +1,21 @@
 # Verification record
 
-- **Package:** TheoremGate 0.5.0b2
+- **Package:** TheoremGate 0.5.0b3
 - **Record created:** 2026-12-17 UTC
 - **Last rebrand verification:** 2026-12-18 UTC
-- **Last hardening verification:** 2026-12-19 UTC (independent review + production-readiness hardening + Linux/.NET + Docker/backup-restore drill)
+- **Last hardening verification:** 2026-12-21 UTC (optional read-only memory adapter P3 + two independent adversarial validation rounds + real dual-SQLite integration tests)
 - **Local runtime:** Windows 11 (CPython 3.12.10) + Linux x86_64 Docker containers (CPython 3.12.13 + .NET 8.0.428; CPython 3.13.18 image)
 - **Status:** hardened release candidate for controlled self-hosted pilot; external tenant tests, third-party security review, and pilot remain before broad production claims
 
 This record contains only checks executed in this clean-room workspace.
+
+## Optional memory adapter (P3) & `0.5.0b3` release verification (2026-12-21)
+
+| Check | Environment / Command | Result |
+|---|---|---|
+| Full test suite & coverage (Windows 11, CPython 3.12.10, `37b79de` baseline) | `uv run python -m coverage run -m pytest -q -p no:cacheprovider --basetemp <fresh-temp>` + `coverage report --fail-under=80` | **655 passed, 7 skipped, 1 xfailed**; **88% coverage** (`input_store.py` 92%, `input_policy.py` 89%, `mcp_tools.py` 100%, `memory_adapter.py` 80%). |
+| Targeted suite & real MnemoCore dual-SQLite (`90472f8`) | `tests/test_memory_adapter.py`, `tests/test_input_eligibility.py`, `tests/test_input_eligibility_review_fixes.py`, plus `real_mnemocore` tests against MnemoCore observation API (incl. `quarantine`/`restore`, `export_bundle`/`import_bundle`, `supersede`/`revalidate`) | **100 passed, 3 skipped** (no `PYTHONPATH`); **3/3 real MnemoCore integration tests passed** (`PYTHONPATH` set). |
+| Static / security / docs / privacy gates (`90472f8`) | `ruff format --check .`, `ruff check .`, `mypy --platform {win32,linux,darwin} src/theoremgate`, `bandit -r src/theoremgate -ll -q`, `tools/scan_secrets.py`, `tools/check_privacy.py`, `tools/check_docs.py`, `git diff --check` | **All exit 0** (130 formatted files, 37 typed source files, 0 Medium/High Bandit issues, 163 scanned files, 39 Markdown files). |
 
 ## Input Eligibility P0/P1 & `0.5.0b2` release verification (2026-12-20)
 

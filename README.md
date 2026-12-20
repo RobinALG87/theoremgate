@@ -25,7 +25,7 @@
 
 **TheoremGate** is a self-hosted control plane for engineering work shared by people and AI agents. It enforces strict separation of duties between **implementation**, **independent verification**, and **human review**, while preserving immutable context receipts and structured handovers across agent sessions and server restarts.
 
-> **Beta status (`v0.5.0b2`):** Hardened, clean-room beta candidate for controlled self-hosted pilots. No external security audit or production deployment has been completed yet. The name refers to an evidence gate for engineering work — it does not claim formal mathematical proof, OS sandbox integrity, or hardware attestation.
+> **Beta status (`v0.5.0b3`):** Hardened, clean-room beta candidate for controlled self-hosted pilots. No external security audit or production deployment has been completed yet. The name refers to an evidence gate for engineering work — it does not claim formal mathematical proof, OS sandbox integrity, or hardware attestation.
 
 ---
 
