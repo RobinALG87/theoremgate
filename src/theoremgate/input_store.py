@@ -897,10 +897,11 @@ class InputGate:
             ):
                 obs_dict["status"] = "stale"
                 obs_dict["reason"] = "SOURCE_REVISED"
+        req_seq = requirement.get("journal_seq")
         if (
-            "journal_seq" in requirement
+            req_seq is not None
             and matched.journal_seq is not None
-            and matched.journal_seq < requirement["journal_seq"]
+            and matched.journal_seq < req_seq
         ):
             if requirement["mandatory"]:
                 extra_findings.append("PROVIDER_UNAVAILABLE")
@@ -1232,6 +1233,7 @@ class InputGate:
         generation=None,
         *,
         memory_snapshots=None,
+        skip_memory: bool = False,
     ):
         """Assess the current attempt's frozen manifest against current state."""
         now = float(self.store.clock())
@@ -1271,12 +1273,16 @@ class InputGate:
                 )
                 requirements = manifest["requirements"]
                 complete = manifest["enumeration_complete"]
-                if memory_snapshots is not None and (
+                snapshot_mismatch = memory_snapshots is not None and (
                     memory_snapshots.get("attempt_no") != attempt_no
                     or memory_snapshots.get("manifest_id") != bound["manifest_id"]
-                ):
-                    findings.append("PROVIDER_UNAVAILABLE")
+                )
+                if skip_memory:
                     memory_snaps: dict[tuple[str, str], dict[str, Any]] = {}
+                elif snapshot_mismatch:
+                    findings.append("PROVIDER_UNAVAILABLE")
+                    complete = False
+                    memory_snaps = {}
                 else:
                     memory_snaps = self._memory_snapshot_map(
                         task["team"],
@@ -1313,6 +1319,23 @@ class InputGate:
                 for item in current:
                     if not item["mandatory"]:
                         continue
+                    if (skip_memory or snapshot_mismatch) and manifest_is_v2:
+                        # Avoid spurious MEMBERSHIP_CHANGED when comparing v1 local tuples
+                        # against a v2 manifest whose memory snapshots were skipped/rejected.
+                        if (
+                            item["kind"] != "memory"
+                            and (item["kind"], item["logical_id"]) in known_mandatory
+                        ):
+                            continue
+                        if item["kind"] == "memory":
+                            continue
+                        if any(
+                            req["kind"] == item["kind"]
+                            and req["logical_id"] == item["logical_id"]
+                            and req["mandatory"]
+                            for req in requirements
+                        ):
+                            continue
                     cur_id = _requirement_identity(item)
                     if cur_id not in known_mandatory:
                         # Handle v1 manifest compared against v2 current local requirement.
@@ -1495,6 +1518,7 @@ class InputGate:
                     None,
                     generation,
                     memory_snapshots=memory_snapshots,
+                    skip_memory=(mode == "off"),
                 )
         decision = {**decision, "mode": mode, "enforced": mode == "strict"}
         return {

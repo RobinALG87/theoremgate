@@ -360,6 +360,7 @@ def test_missing_optional_mnemocore_does_not_crash_startup_and_holds_strict(
     decision = exc_info.value.decision
     assert decision["outcome"] == "hold"
     assert "PROVIDER_UNAVAILABLE" in decision["reason_codes"]
+    assert "MEMBERSHIP_CHANGED" not in decision["reason_codes"]
     assert "secret-vault-path" not in json.dumps(decision)
 
 
@@ -1202,31 +1203,26 @@ def test_p3_http_remote_mcp_submit_preserves_input_decision_in_error_body(tmp_pa
 def test_p3_real_mnemocore_imported_non_derived_fails_closed(tmp_path: Path):
     """Imported/legacy non-derived rows with null eligibility_generation fail closed."""
     am = pytest.importorskip("mnemocore.agent_memory")
-    mnemo_db = tmp_path / "mnemo_legacy.db"
+    src_db = tmp_path / "mnemo_src.db"
+    mnemo_db = tmp_path / "mnemo_imported.db"
     scope = am.MemoryScope(
         user_id="alice",
         agent_id="worker-agent",
         tenant_id="local",
         project_id="demo",
     )
-    mem = am.SyncAgentMemory.open(mnemo_db, scope=scope)
+    src_mem = am.SyncAgentMemory.open(src_db, scope=scope)
     try:
-        root = mem.remember("Legacy fact.", kind=am.MemoryKind.FACT)
+        root = src_mem.remember("Imported fact.", kind=am.MemoryKind.FACT)
+        bundle = src_mem.export_bundle()
     finally:
-        mem.close()
+        src_mem.close()
 
-    # Simulate an imported/legacy row with NULL eligibility_generation.
-    conn = sqlite3.connect(mnemo_db)
+    dst_mem = am.SyncAgentMemory.open(mnemo_db, scope=scope)
     try:
-        conn.execute(
-            "UPDATE memory_records SET eligibility_generation = NULL WHERE id = ?",
-            (root.id,),
-        )
-        conn.commit()
-    except sqlite3.OperationalError:
-        pytest.skip("MnemoCore schema does not expose memory_records.eligibility_generation")
+        dst_mem.import_bundle(bundle)
     finally:
-        conn.close()
+        dst_mem.close()
 
     cfg = _v2_settings(
         tmp_path,
@@ -1307,6 +1303,7 @@ def test_neon_h2_stale_prefetched_snapshot_across_attempts_rejected(tmp_path: Pa
         )
     assert decision["outcome"] == "hold"
     assert "PROVIDER_UNAVAILABLE" in decision["reason_codes"]
+    assert "MEMBERSHIP_CHANGED" not in decision["reason_codes"]
 
 
 @pytest.mark.parametrize(
@@ -1560,3 +1557,203 @@ def test_neon_l2_review_ref_none_to_populated_detected_as_drift(tmp_path: Path):
         )
     assert exc_info.value.decision["outcome"] == "hold"
     assert "SOURCE_REVISED" in exc_info.value.decision["reason_codes"]
+
+
+def test_neon_round2_h1_revalidated_and_restored_real_mnemocore(tmp_path: Path):
+    """Valid MnemoCore revalidated and restored current records with historical reason_codes pass."""
+    am = pytest.importorskip("mnemocore.agent_memory")
+    mnemo_db = tmp_path / "mnemo_reval.db"
+    scope = am.MemoryScope(
+        user_id="alice",
+        agent_id="worker-agent",
+        tenant_id="local",
+        project_id="demo",
+    )
+    mem = am.SyncAgentMemory.open(mnemo_db, scope=scope)
+    try:
+        r_root = mem.remember("TLS 1.2 policy.", kind=am.MemoryKind.FACT)
+        d_sum = mem.remember_derived(
+            "Checklist referencing TLS 1.2.",
+            source_memory_ids=[r_root.id],
+            kind=am.MemoryKind.SUMMARY,
+        )
+        mem.supersede(r_root.id, "TLS 1.3 policy.", effective_at="2026-12-20T00:00:00Z")
+        mem.revalidate(d_sum.id, reason="checked", actor="reviewer1")
+
+        r_restored = mem.remember("Temporary rule.", kind=am.MemoryKind.FACT)
+        mem.quarantine(r_restored.id, reason="disputed")
+        mem.restore(r_restored.id)
+
+        cfg = _v2_settings(
+            tmp_path,
+            mode="strict",
+            scope_entry={
+                "scope_id": "alpha-demo-reval",
+                "user_id": "alice",
+                "agent_id": "worker-agent",
+                "tenant_id": "local",
+                "project_id": "demo",
+                "memory_ids": [d_sum.id, r_restored.id],
+            },
+        )
+        cfg.integrations["memory_providers"]["mem"]["db_path"] = str(mnemo_db)
+        adapter = MnemoCoreObservationAdapter(
+            "mem", db_path=mnemo_db, max_depth=16, timeout_seconds=2.0
+        )
+        svc = TheoremGateService(
+            cfg, Store(cfg.db_path, clock=lambda: NOW), memory_adapters={"mem": adapter}
+        )
+        admin = _user("admin1", "admin")
+        worker = _user("worker1", "worker")
+        task = svc.create_task(admin, "alpha", "Revalidated and restored", "demo", SHA)
+        claimed = svc.claim(worker, "alpha", task["id"], task["version"])
+        assert claimed["input_decision"]["outcome"] == "eligible"
+    finally:
+        mem.close()
+
+
+def test_neon_round2_h2_tampered_null_journal_seq_no_500(tmp_path: Path):
+    cfg = _v2_settings(tmp_path, mode="strict")
+    adapter = _FakeMemoryAdapter("mem", {"mem-1": _ok_obs("mem-1")})
+    store = Store(cfg.db_path, clock=lambda: NOW)
+    svc = TheoremGateService(cfg, store, memory_adapters={"mem": adapter})
+    admin = _user("admin1", "admin")
+    worker = _user("worker1", "worker")
+    task = svc.create_task(admin, "alpha", "Null journal_seq", "demo", SHA)
+    claimed = svc.claim(worker, "alpha", task["id"], task["version"])
+    with store._connection() as conn:
+        row = conn.execute("SELECT id, body FROM input_manifests LIMIT 1").fetchone()
+        manifest = json.loads(row["body"])
+        for req in manifest["requirements"]:
+            if req["kind"] == "memory":
+                req["journal_seq"] = None
+        conn.execute(
+            "UPDATE input_manifests SET body=? WHERE id=?",
+            (json.dumps(manifest), row["id"]),
+        )
+    # Must NOT raise TypeError; evaluates cleanly.
+    submitted = svc.submit(
+        worker, "alpha", task["id"], claimed["version"], claimed["lease_token"], SHA2, "done"
+    )
+    assert submitted["state"] == "awaiting_verification"
+
+
+def test_neon_round2_m1_load_settings_preserves_junction_for_adapter_guard(tmp_path: Path):
+    import os
+    import subprocess
+
+    from theoremgate.config import load_settings
+
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    real_dir = cfg_dir / "real_vault"
+    real_dir.mkdir()
+    (real_dir / "mc.db").write_bytes(b"placeholder")
+    link_dir = cfg_dir / "junc_vault"
+    if os.name == "nt":
+        proc = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link_dir), str(real_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            pytest.skip("NTFS junction creation unavailable")
+    else:
+        os.symlink(real_dir, link_dir)
+
+    raw_cfg = {
+        "db_path": str(tmp_path / "theoremgate.db"),
+        "tokens": [
+            {
+                "token_sha256": _sha("tok-worker-" + "1" * 24),
+                "actor": "worker1",
+                "teams": ["alpha"],
+                "role": "worker",
+                "kind": "human",
+            }
+        ],
+        "repositories": {
+            "demo": {
+                "required_checks": ["pytest"],
+                "input_policy": {
+                    "version": 2,
+                    "mode": "strict",
+                    "memory_sources": [
+                        {
+                            "provider": "mem",
+                            "purpose": "task_context",
+                            "mandatory": True,
+                            "required_assurance": "observed",
+                            "max_observation_age_seconds": 60.0,
+                        }
+                    ],
+                },
+            }
+        },
+        "integrations": {
+            "memory_providers": {
+                "mem": {
+                    "adapter": "mnemocore_readonly",
+                    "enabled": True,
+                    "db_path": "junc_vault/mc.db",
+                    "scopes": {
+                        "alpha": {
+                            "demo": {
+                                "task_context": {
+                                    "scope_id": "s1",
+                                    "user_id": "u1",
+                                    "agent_id": "a1",
+                                    "memory_ids": ["m1"],
+                                }
+                            }
+                        }
+                    },
+                }
+            }
+        },
+    }
+    cfg_path = cfg_dir / "config.json"
+    cfg_path.write_text(json.dumps(raw_cfg), encoding="utf-8")
+    loaded = load_settings(cfg_path)
+    assert "junc_vault" in loaded.integrations["memory_providers"]["mem"]["db_path"]
+    adapter = build_memory_adapters(loaded)["mem"]
+    req = MemoryScopeRequest(
+        team="alpha",
+        repository="demo",
+        purpose="task_context",
+        scope="s1",
+        scope_config=MemoryScopeConfig(
+            scope_id="s1",
+            user_id="u1",
+            agent_id="a1",
+            memory_ids=("m1",),
+            enumeration_declared=True,
+        ),
+        task_id="t1",
+        attempt_no=1,
+        action="claim",
+        now=NOW,
+        timeout_seconds=2.0,
+        max_age_seconds=60.0,
+    )
+    res = adapter.enumerate_and_observe(req)
+    assert res.provider_error == "PROVIDER_UNAVAILABLE"
+
+
+def test_neon_round2_m2_view_mode_off_on_claimed_task_skips_adapter(tmp_path: Path):
+    cfg_strict = _v2_settings(tmp_path, mode="strict")
+    adapter = _FakeMemoryAdapter("mem", {"mem-1": _ok_obs("mem-1")})
+    store = Store(cfg_strict.db_path, clock=lambda: NOW)
+    svc_strict = TheoremGateService(cfg_strict, store, memory_adapters={"mem": adapter})
+    admin = _user("admin1", "admin")
+    worker = _user("worker1", "worker")
+    task = svc_strict.create_task(admin, "alpha", "Claimed then mode off", "demo", SHA)
+    svc_strict.claim(worker, "alpha", task["id"], task["version"])
+    adapter.calls.clear()
+
+    cfg_off = _v2_settings(tmp_path, mode="off")
+    svc_off = TheoremGateService(cfg_off, store, memory_adapters={"mem": adapter})
+    view = svc_off.eligibility(worker, "alpha", task["id"])
+    assert view["mode"] == "off"
+    assert adapter.calls == []

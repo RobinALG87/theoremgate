@@ -20,6 +20,7 @@ import math
 import os
 import sqlite3
 import stat
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -87,6 +88,15 @@ MNEMOCORE_BLOCK_STATUS_MAP = {
     "inactive": ("inactive", "SOURCE_INACTIVE"),
 }
 ALLOWED_ADAPTERS = frozenset({"mnemocore_readonly"})
+MNEMOCORE_CURRENT_ALLOWED_REASONS = frozenset({"RECORD_ELIGIBILITY_CHANGED"})
+MNEMOCORE_REVALIDATED_ALLOWED_REASONS = frozenset(
+    {
+        "RECORD_ELIGIBILITY_CHANGED",
+        "SOURCE_REVISED",
+        "SOURCE_ELIGIBILITY_CHANGED",
+    }
+)
+_DARWIN_SYSTEM_NAMES = frozenset({"var", "tmp", "etc"})
 
 
 def _is_int(value: Any) -> bool:
@@ -470,8 +480,23 @@ def map_mnemocore_observation(
         )
 
     # Never accept contradictory reason codes or missing revision on clean statuses.
-    if status in {"current", "revalidated"}:
-        if raw_reasons or not current_revision_id:
+    # MnemoCore legitimately emits historical informational reason_codes on valid
+    # restored ``current`` and ``revalidated`` observations.
+    if status == "current":
+        if not current_revision_id or any(
+            code not in MNEMOCORE_CURRENT_ALLOWED_REASONS for code in raw_reasons
+        ):
+            return _unavailable_observation(
+                memory_id,
+                now,
+                valid_until,
+                reason="INPUT_CONTRACT_INVALID",
+                journal_seq=journal_seq,
+            )
+    elif status == "revalidated":
+        if not current_revision_id or any(
+            code not in MNEMOCORE_REVALIDATED_ALLOWED_REASONS for code in raw_reasons
+        ):
             return _unavailable_observation(
                 memory_id,
                 now,
@@ -758,6 +783,13 @@ class MnemoCoreObservationAdapter:
         # Reject symlinks and Windows reparse points (junctions) on the file and all ancestors.
         reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
         for component in (path, *path.parents):
+            if (
+                sys.platform == "darwin"
+                and component.parent == Path("/")
+                and component.name in _DARWIN_SYSTEM_NAMES
+                and os.path.realpath(component) == f"/private/{component.name}"
+            ):
+                continue
             if component.is_symlink():
                 raise FileNotFoundError("memory database unavailable")
             if reparse_flag and component.exists():

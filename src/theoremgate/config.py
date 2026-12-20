@@ -478,7 +478,7 @@ def load_settings(path: str | Path) -> Settings:
             if isinstance(cfg, dict) and isinstance(cfg.get("db_path"), str):
                 raw_db = cfg["db_path"].strip()
                 if raw_db and "\x00" not in raw_db and not Path(raw_db).is_absolute():
-                    cfg["db_path"] = str((path.parent / raw_db).resolve())
+                    cfg["db_path"] = str(path.parent / raw_db)
     return Settings.model_validate(data)
 
 
