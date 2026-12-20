@@ -6,11 +6,12 @@
 
 **Self-hosted coordination & independent verification for human and AI engineering**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-10B981.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-38BDF8.svg)](https://www.python.org/downloads/)
-[![Release](https://img.shields.io/badge/Release-v0.5.0b1%20(Beta)-8B5CF6.svg)](CHANGELOG.md)
-[![Protocol](https://img.shields.io/badge/Transports-MCP%20%7C%20HTTP%20%7C%20CLI-0EA5E9.svg)](docs/API.md)
-[![Release Gate](https://img.shields.io/badge/release__authorized-always%20false-F59E0B.svg)](SECURITY.md)
+[![CI](https://img.shields.io/github/actions/workflow/status/RobinALG87/theoremgate/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/RobinALG87/theoremgate/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/theoremgate?style=flat-square&logo=pypi&logoColor=white&color=0969DA&label=PyPI)](https://pypi.org/project/theoremgate/)
+[![PyPI Downloads](https://img.shields.io/pypi/dm/theoremgate?style=flat-square&logo=pypi&logoColor=white&color=0969DA&label=downloads)](https://pypi.org/project/theoremgate/)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/RobinALG87/theoremgate?style=flat-square)](https://github.com/RobinALG87/theoremgate/stargazers)
 
 [Getting Started](docs/GETTING-STARTED.md) •
 [Architecture](docs/ARCHITECTURE.md) •
@@ -68,13 +69,36 @@ docker compose -f compose.easy.yaml exec theoremgate cat /data/state/admin.token
 
 ### Option 2: Install from PyPI or source
 
-Requirements: Python 3.12+ and [uv](https://docs.astral.sh/uv/) (or `pip`).
+Requirements: Python 3.12+ and `pip` or [uv](https://docs.astral.sh/uv/).
 
 ```bash
-# From PyPI (beta)
-pip install theoremgate==0.5.0b1
+# Install the latest beta prerelease from PyPI
+pip install --pre theoremgate
+```
 
-# Or from source with uv
+**Start the HTTP API, dashboard, and remote MCP (`/mcp`) endpoint:**
+
+```bash
+# Bootstrap starter teams/tokens in .state/ and start the server
+theoremgate quickstart --team alpha --public-url http://127.0.0.1:8000
+```
+
+**Verify connectivity or connect an MCP client (HTTP or stdio):**
+
+```bash
+# Check HTTP API, token auth, and /mcp endpoint health
+theoremgate doctor --url http://127.0.0.1:8000 --token-file .state/alpha-developer-1.token
+
+# Print copy-paste MCP configs (Claude Code, Codex, VS Code, Visual Studio, Junie, JetBrains)
+theoremgate connect --url http://127.0.0.1:8000 --team alpha
+
+# Or launch the local stdio MCP server directly
+theoremgate-mcp --url http://127.0.0.1:8000 --token-file .state/alpha-developer-1.token --team alpha
+```
+
+**Or run from source with `uv`:**
+
+```bash
 uv sync --locked --dev
 uv run theoremgate quickstart --team alpha --no-serve --public-url http://127.0.0.1:8000
 ```
@@ -129,6 +153,16 @@ uv build
 Contributor and AI agent rules are documented in [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
+
+## Related Tools
+
+- **[MnemoCore](https://github.com/RobinALG87/MnemoCore-Persistent-Cognitive-Ai-Memory)** — Local-first, zero-dependency bitemporal SQLite memory engine & read-only MCP server for AI agents.
+- **[agent-firewall](https://github.com/RobinALG87/agent-firewall)** — Zero-dependency fail-closed stdio MCP security proxy.
+- **[agent-evidence](https://github.com/RobinALG87/agent-evidence)** — Deterministic, zero-dependency trace verification, claim grounding, and fail-closed release gate (SARIF / in-toto DSSE).
+
+---
+
+If TheoremGate helps your team coordinate and verify engineering work, consider giving the repo a star on GitHub.
 
 ## License
 
