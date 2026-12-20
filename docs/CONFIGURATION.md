@@ -60,6 +60,7 @@ A map from repository identifier to policy. Repository identifiers are what task
 | `default_tags` | no | up to 16 tags | Applied before the creator's tags. A creator's `claude:` routing tag replaces a default one. |
 | `skills` | no | up to 16 identifiers | Skill names the brief tells the worker to load, for example from a reviewed skill library. |
 | `environment` | no/null | Strict profile with `id`, `version`, `os`, `toolchain`, non-empty `build` and `test`, and optional `start`/`limitations` lists (each max 16; commands max 2000 characters). | Reference material shown in briefs with a deterministic digest. The theoremgate never executes these commands; an absent profile says nothing about environment readiness. |
+| `input_policy` | no | Exactly `{"version": 1, "mode": "off" \| "shadow" \| "strict"}`. Base policy only; team overrides cannot set it. | Opt-in input eligibility for claim, submit, evidence and approval. See [Input eligibility](INPUT-ELIGIBILITY.md). Absent means legacy, advisory behaviour. |
 
 Unknown fields are rejected so that a typo cannot silently weaken a policy.
 

@@ -9,6 +9,7 @@ from .theoremgate_inputs import (
     CompatibilityInput,
     HandoverInput,
     ResumeInput,
+    ReworkInput,
     TheoremGateInput,
 )
 from .theoremgate_service import context_markdown
@@ -55,6 +56,18 @@ def build_theoremgate_router(service, identity):
                 "Cache-Control": "no-store",
             },
         )
+
+    @router.get("/tasks/{task_id}/eligibility")
+    def eligibility(team: str, task_id: str, user=Depends(identity)):
+        return service.eligibility(user, team, task_id)
+
+    @router.get("/tasks/{task_id}/input-decisions")
+    def input_decisions(team: str, task_id: str, user=Depends(identity)):
+        return service.input_decisions(user, team, task_id)
+
+    @router.post("/tasks/{task_id}/rework")
+    def rework(team: str, task_id: str, body: ReworkInput, user=Depends(identity)):
+        return service.request_rework(user, team, task_id, body.expected_version, body.reason)
 
     @router.post("/tasks/{task_id}/resume")
     def resume(team: str, task_id: str, body: ResumeInput, user=Depends(identity)):

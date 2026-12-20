@@ -18,6 +18,7 @@ from .azure_devops import AdoClient, match_pull_request
 from .config import Settings
 from .delivery import DeliveryStore
 from .delivery_service import DeliveryService
+from .input_store import InputGate
 from .notify import Notifier
 from .profiles import environment_digest
 from .store import CLAUDE_TAGS, ROUTING_TAGS, Store, TheoremGateError
@@ -30,6 +31,7 @@ WORKER_ROLES = {"worker", "admin"}
 VERIFIER_ROLES = {"verifier", "admin"}
 REVIEWER_ROLES = {"reviewer", "admin"}
 NOTE_ROLES = {"worker", "verifier", "reviewer", "admin"}
+REWORK_ROLES = {"verifier", "reviewer", "admin"}
 DEFAULT_RATE_LIMIT_PER_MINUTE = 120
 
 DEFINITION_OF_DONE = [
@@ -117,6 +119,8 @@ class TheoremGateService:
         self.delivery = DeliveryService(self, DeliveryStore(store))
         self.work_items = AdoContextService(self)
         self.context_service.work_item_reader = self.work_items.cached
+        # One gate per Store; every transport reaches it through the Store methods.
+        self.input_gate = InputGate(settings, store, self.context_service, DEFINITION_OF_DONE)
 
     # -------------------------------------------------------------- authorisation
 
@@ -245,6 +249,16 @@ class TheoremGateService:
         ):
             raise TheoremGateError(422, "invalid_observed_revision")
         return self.context_service.resume(team, task_id, observed_revision)
+
+    def eligibility(self, user, team, task_id):
+        """Current input eligibility for the task's next action. Read only."""
+        self._member(user, team)
+        return self.input_gate.view(team, task_id)
+
+    def input_decisions(self, user, team, task_id):
+        """Append-only history of recorded input assessments for one task."""
+        self._member(user, team)
+        return self.input_gate.decisions(team, task_id)
 
     def attempts(self, user, team, task_id):
         self._member(user, team)
@@ -470,6 +484,21 @@ class TheoremGateService:
             team, task_id, user["actor"], expected_version, revision, checks
         )
         self._notify(task["state"], task)
+        return task
+
+    def request_rework(self, user, team, task_id, expected_version, reason):
+        """Close a held or stranded submission and make the task reclaimable."""
+        self._member(user, team)
+        self._throttle(user)
+        current = self.store.get_task(team, task_id)
+        if user.get("role") not in REWORK_ROLES and not (
+            user.get("role") == "worker"
+            and user.get("kind", "human") == "human"
+            and user["actor"] == current.get("owner")
+        ):
+            raise TheoremGateError(403, "rework_authority_required")
+        task = self.store.request_rework(team, task_id, user["actor"], expected_version, reason)
+        self._notify("rework_requested", task)
         return task
 
     def note(self, user, team, task_id, kind, text):

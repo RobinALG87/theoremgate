@@ -260,6 +260,8 @@ class Store:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.clock = clock
+        # Optional server-side input eligibility gate (see input_store.InputGate).
+        self.input_gate: Any = None
         with self._connection() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript("""
@@ -718,6 +720,36 @@ class Store:
             and task["lease_expires_at"] <= self.clock()
         )
 
+    def _gate_absent(self, conn, task):
+        """A strict repository recorded in this database needs its gate attached."""
+        if self.input_gate is None:
+            from .input_store import recorded_mode
+
+            if recorded_mode(conn, task["team"], task["repository"]) == "strict":
+                raise TheoremGateError(503, "input_gate_unavailable")
+            return True
+        return False
+
+    def _input_transition(self, conn, task, action, actor, candidate=None):
+        """Assess one protected transition on this write connection.
+
+        Returns ``(decision, refusal)``. A refusal is raised by the caller only
+        after its transaction committed the denied decision and no positive state.
+        """
+        if self._gate_absent(conn, task):
+            return None, None
+        from .input_store import InputEligibilityError
+
+        attempt = self._attempt(conn, task["team"], task["id"])
+        decision, refused = self.input_gate.check_transition(
+            conn, task, attempt, action, actor, candidate
+        )
+        return decision, (InputEligibilityError(decision) if refused else None)
+
+    @staticmethod
+    def _with_decision(result, decision):
+        return {**result, "input_decision": decision} if decision is not None else result
+
     def create_task(
         self,
         team,
@@ -1110,6 +1142,7 @@ class Store:
     ):
         if not 30 <= lease_seconds <= 3600:
             raise TheoremGateError(422, "invalid_lease_duration")
+        refusal = None
         with self._connection(write=True) as conn:
             _, task = self._fetch(conn, team, task_id)
             self._version(task, expected_version)
@@ -1117,25 +1150,39 @@ class Store:
                 raise TheoremGateError(409, "task_not_claimable")
             if actor_kind == "agent" and "claude:human-only" in task["tags"]:
                 raise TheoremGateError(403, "agent_claim_forbidden")
-            if self._expired(task):
-                self._finish_attempt(conn, team, task_id, "expired")
-            token = secrets.token_urlsafe(32)
-            task.update(
-                state="claimed",
-                claimed_by=actor,
-                claimed_by_kind=actor_kind,
-                lease_expires_at=self.clock() + lease_seconds,
-                revision=None,
-                summary="",
-                evidence=[],
-                review=None,
-            )
-            attempt = open_attempt(conn, team, task_id, actor, actor_kind, self.clock())
-            task["current_attempt_no"] = attempt["attempt_no"]
-            result = self._save(
-                conn, task, actor, "claimed", hashlib.sha256(token.encode()).hexdigest()
-            )
-            return {**result, "lease_token": token}
+            prepared = None
+            if not self._gate_absent(conn, task):
+                denied, prepared = self.input_gate.prepare_claim(conn, task, actor)
+                if denied is not None:
+                    from .input_store import InputEligibilityError
+
+                    # Commit only the denied decision: no attempt, receipt or lease.
+                    refusal = InputEligibilityError(denied)
+            if refusal is None:
+                if self._expired(task):
+                    self._finish_attempt(conn, team, task_id, "expired")
+                token = secrets.token_urlsafe(32)
+                task.update(
+                    state="claimed",
+                    claimed_by=actor,
+                    claimed_by_kind=actor_kind,
+                    lease_expires_at=self.clock() + lease_seconds,
+                    revision=None,
+                    summary="",
+                    evidence=[],
+                    review=None,
+                )
+                attempt = open_attempt(conn, team, task_id, actor, actor_kind, self.clock())
+                task["current_attempt_no"] = attempt["attempt_no"]
+                decision = None
+                if prepared is not None:
+                    decision = self.input_gate.bind_claim(conn, task, attempt, prepared)
+                    save_attempt(conn, team, task_id, attempt)
+                result = self._save(
+                    conn, task, actor, "claimed", hashlib.sha256(token.encode()).hexdigest()
+                )
+                return self._with_decision({**result, "lease_token": token}, decision)
+        raise refusal
 
     def _lease(self, row, task, actor, token):
         digest = hashlib.sha256(token.encode()).hexdigest()
@@ -1165,25 +1212,34 @@ class Store:
             row, task = self._fetch(conn, team, task_id)
             self._version(task, expected_version)
             self._lease(row, task, actor, lease_token)
-            task.update(
-                state="awaiting_verification",
+            decision, refusal = self._input_transition(conn, task, "submit", actor, revision)
+            if refusal is None:
+                return self._with_decision(
+                    self._submit_write(conn, team, task_id, task, actor, revision, summary),
+                    decision,
+                )
+        raise refusal
+
+    def _submit_write(self, conn, team, task_id, task, actor, revision, summary):
+        task.update(
+            state="awaiting_verification",
+            revision=revision,
+            summary=summary,
+            lease_expires_at=None,
+            evidence=[],
+            review=None,
+        )
+        result = self._save(conn, task, actor, "submitted")
+        attempt = self._attempt(conn, team, task_id)
+        if attempt is not None:
+            attempt.update(
                 revision=revision,
                 summary=summary,
-                lease_expires_at=None,
-                evidence=[],
-                review=None,
+                submitted_at=result["updated_at"],
+                outcome="awaiting_verification",
             )
-            result = self._save(conn, task, actor, "submitted")
-            attempt = self._attempt(conn, team, task_id)
-            if attempt is not None:
-                attempt.update(
-                    revision=revision,
-                    summary=summary,
-                    submitted_at=result["updated_at"],
-                    outcome="awaiting_verification",
-                )
-                save_attempt(conn, team, task_id, attempt)
-            return result
+            save_attempt(conn, team, task_id, attempt)
+        return result
 
     def release_task(self, team, task_id, actor, expected_version):
         """Force-clear an active claim. Authorization is the caller's responsibility."""
@@ -1252,48 +1308,72 @@ class Store:
             ids = [c["id"] for c in checks]
             if len(ids) != len(set(ids)) or not set(ids).issubset(task["required_checks"]):
                 raise TheoremGateError(422, "invalid_check_set")
-            indexed = {c["id"]: c for c in checks}
-            evidence = []
-            for check_id in task["required_checks"]:
-                check = indexed.get(
-                    check_id,
-                    {
-                        "id": check_id,
-                        "status": "not_run",
-                        "exit_code": None,
-                        "tests": None,
-                        "details": "Missing required check",
-                    },
+            decision, refusal = self._input_transition(conn, task, "verify", actor, revision)
+            if refusal is None:
+                return self._with_decision(
+                    self._evidence_write(conn, team, task_id, task, actor, checks), decision
                 )
-                ok = check["status"] == "passed" and check.get("exit_code") == 0
-                if check_id in task["test_checks"]:
-                    ok = ok and isinstance(check.get("tests"), int) and check["tests"] > 0
-                    ok = ok and all(
-                        check.get(key) == 0 for key in ("failures", "errors", "skipped")
-                    )
-                evidence.append({**check, "accepted": bool(ok)})
-            task.update(
-                evidence=evidence,
-                state="ready_for_review" if all(c["accepted"] for c in evidence) else "blocked",
-            )
-            result = self._save(conn, task, actor, "verified")
+            # Keep the authentic verifier result as an observation on the attempt;
+            # a held input set never turns it into positive progress.
             attempt = self._attempt(conn, team, task_id)
             if attempt is not None:
-                attempt.update(
-                    evidence=evidence,
-                    verifier=actor,
-                    verified_at=result["updated_at"],
-                    outcome=(
-                        "ready_for_review"
-                        if result["state"] == "ready_for_review"
-                        else "verification_failed"
-                    ),
-                    completed_at=(
-                        None if result["state"] == "ready_for_review" else result["updated_at"]
-                    ),
+                attempt.setdefault("held_evidence", []).append(
+                    {
+                        "verifier": actor,
+                        "at": self.clock(),
+                        "decision_id": decision["decision_id"],
+                        "evidence": self._evaluate_checks(task, checks),
+                    }
                 )
                 save_attempt(conn, team, task_id, attempt)
-            return result
+        raise refusal
+
+    @staticmethod
+    def _evaluate_checks(task, checks):
+        indexed = {c["id"]: c for c in checks}
+        evidence = []
+        for check_id in task["required_checks"]:
+            check = indexed.get(
+                check_id,
+                {
+                    "id": check_id,
+                    "status": "not_run",
+                    "exit_code": None,
+                    "tests": None,
+                    "details": "Missing required check",
+                },
+            )
+            ok = check["status"] == "passed" and check.get("exit_code") == 0
+            if check_id in task["test_checks"]:
+                ok = ok and isinstance(check.get("tests"), int) and check["tests"] > 0
+                ok = ok and all(check.get(key) == 0 for key in ("failures", "errors", "skipped"))
+            evidence.append({**check, "accepted": bool(ok)})
+        return evidence
+
+    def _evidence_write(self, conn, team, task_id, task, actor, checks):
+        evidence = self._evaluate_checks(task, checks)
+        task.update(
+            evidence=evidence,
+            state="ready_for_review" if all(c["accepted"] for c in evidence) else "blocked",
+        )
+        result = self._save(conn, task, actor, "verified")
+        attempt = self._attempt(conn, team, task_id)
+        if attempt is not None:
+            attempt.update(
+                evidence=evidence,
+                verifier=actor,
+                verified_at=result["updated_at"],
+                outcome=(
+                    "ready_for_review"
+                    if result["state"] == "ready_for_review"
+                    else "verification_failed"
+                ),
+                completed_at=(
+                    None if result["state"] == "ready_for_review" else result["updated_at"]
+                ),
+            )
+            save_attempt(conn, team, task_id, attempt)
+        return result
 
     def add_note(self, team, task_id, actor, kind, text):
         if kind not in NOTE_KINDS:
@@ -1324,33 +1404,71 @@ class Store:
             self._version(task, expected_version)
             if task["state"] != "ready_for_review":
                 raise TheoremGateError(409, "task_not_reviewable")
-            task["review"] = {
-                "decision": decision,
-                "actor": actor,
-                "comment": comment,
-                "revision": task["revision"],
-                "at": self.clock(),
-            }
-            task["state"] = "approved" if decision == "approved" else "blocked"
-            task["release_authorized"] = False
-            self._note(
-                conn,
-                team,
-                task_id,
-                actor,
-                "review",
-                f"{decision}: {comment}".strip(": "),
+            # changes_requested is a negative path and is never input-gated.
+            input_decision, refusal = None, None
+            if decision == "approved":
+                input_decision, refusal = self._input_transition(conn, task, "approve", actor)
+            if refusal is None:
+                return self._with_decision(
+                    self._review_write(conn, team, task_id, task, actor, decision, comment),
+                    input_decision,
+                )
+        raise refusal
+
+    def _review_write(self, conn, team, task_id, task, actor, decision, comment):
+        task["review"] = {
+            "decision": decision,
+            "actor": actor,
+            "comment": comment,
+            "revision": task["revision"],
+            "at": self.clock(),
+        }
+        task["state"] = "approved" if decision == "approved" else "blocked"
+        task["release_authorized"] = False
+        self._note(
+            conn,
+            team,
+            task_id,
+            actor,
+            "review",
+            f"{decision}: {comment}".strip(": "),
+        )
+        result = self._save(conn, task, actor, "reviewed")
+        attempt = self._attempt(conn, team, task_id)
+        if attempt is not None:
+            attempt.update(
+                review=task["review"],
+                reviewed_at=result["updated_at"],
+                outcome=decision,
+                completed_at=result["updated_at"],
             )
-            result = self._save(conn, task, actor, "reviewed")
+            save_attempt(conn, team, task_id, attempt)
+        return result
+
+    def request_rework(self, team, task_id, actor, expected_version, reason):
+        """Return held or stranded submitted work to the reclaimable ``blocked`` state.
+
+        Closes the current attempt with an audited reason, keeps its evidence as
+        history and opens no lease. Authorization is the caller's responsibility.
+        """
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+            raise TheoremGateError(422, "invalid_rework_reason")
+        with self._connection(write=True) as conn:
+            _, task = self._fetch(conn, team, task_id)
+            self._version(task, expected_version)
+            if task["state"] not in {"awaiting_verification", "ready_for_review"}:
+                raise TheoremGateError(409, "task_not_reworkable")
+            task.update(state="blocked", lease_expires_at=None, release_authorized=False)
+            result = self._save(conn, task, actor, "rework_requested")
             attempt = self._attempt(conn, team, task_id)
             if attempt is not None:
                 attempt.update(
-                    review=task["review"],
-                    reviewed_at=result["updated_at"],
-                    outcome=decision,
+                    outcome="rework_requested",
                     completed_at=result["updated_at"],
+                    rework={"actor": actor, "reason": reason.strip(), "at": result["updated_at"]},
                 )
                 save_attempt(conn, team, task_id, attempt)
+            self._note(conn, team, task_id, actor, "system", "rework requested: " + reason.strip())
             return result
 
     def metrics(self, team):

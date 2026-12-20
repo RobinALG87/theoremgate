@@ -67,6 +67,7 @@ Azure DevOps data, or authorise release.
 | `theoremgate_handovers` | `team`, `task_id` | handovers | Read-only recovery records. |
 | `theoremgate_handover` | `team`, `task_id`, `expected_version`, `lease_token`, `content`, `release_claim?` | handover | Requires the task's current lease. |
 | `theoremgate_resume` | `team`, `task_id`, `observed_revision` | recovery assessment | Does not claim a task or verify the observed checkout. |
+| `theoremgate_eligibility` | `team`, `task_id` | input eligibility | Read-only assessment of the next step; never a permission. See [Input eligibility](INPUT-ELIGIBILITY.md). |
 | `theoremgate_changes` | `team` | changes | Shared-change delivery records. |
 | `theoremgate_change_get` | `team`, `change_id` | change | Includes derived target state. |
 | `theoremgate_change_history` | `team`, `change_id` | history | Immutable revisions. |

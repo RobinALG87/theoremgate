@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .input_policy import validate_input_policy
 from .profiles import validate_environment
 
 IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
@@ -31,6 +32,7 @@ REPOSITORY_FIELDS = {
     "description",
     "overrides",
     "environment",
+    "input_policy",
 }
 OVERRIDE_FIELDS = {
     "additional_checks",
@@ -124,6 +126,8 @@ def _validate_repository(name: str, policy: dict) -> None:
             validate_environment(environment)
         except ValueError as exc:
             raise ValueError("Invalid repository environment profile") from exc
+    if "input_policy" in policy:
+        validate_input_policy(policy["input_policy"])
     overrides = policy.get("overrides", {})
     if not isinstance(overrides, dict):
         raise ValueError("Repository overrides must be an object")
@@ -297,6 +301,10 @@ class Settings(BaseModel):
                 validate_environment(base["environment"])
                 if base.get("environment") is not None
                 else None
+            ),
+            # Opt-in and base-only: a team override cannot weaken input enforcement.
+            "input_policy": (
+                validate_input_policy(base["input_policy"]) if "input_policy" in base else None
             ),
         }
 

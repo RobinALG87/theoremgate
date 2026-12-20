@@ -36,6 +36,11 @@ class ResumeInput(TheoremGateInput):
     observed_revision: Revision
 
 
+class ReworkInput(TheoremGateInput):
+    expected_version: int = Field(ge=1)
+    reason: Text
+
+
 class DeliveryTarget(TheoremGateInput):
     product: Literal["legacy", "current", "shared"]
     repository: Identifier

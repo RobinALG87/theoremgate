@@ -363,7 +363,8 @@ class ContextService:
             raise TheoremGateError(422, "context_budget_exceeded")
         return packet
 
-    def _packet(self, conn, team, task_id):
+    def _packet(self, conn, team, task_id, collect=None):
+        """Compile one packet; ``collect`` receives sources before budget pruning."""
         task = self.store._fetch(conn, team, task_id)[1]
         policy, warnings = self._policy(task, team), []
         if policy is None:
@@ -378,6 +379,11 @@ class ContextService:
             else {"freshness": "unavailable", "error": "not_configured"}
         )
         knowledge = self._knowledge(conn, team, task["repository"], explicit_ids, warnings)
+        if collect is not None:
+            # Mandatory inputs are enumerated independently of display budgeting.
+            collect.update(
+                components=list(components), knowledge=list(knowledge), warnings=list(warnings)
+            )
         environment = policy.get("environment")
         packet = {
             "task": {

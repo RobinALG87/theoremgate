@@ -45,6 +45,7 @@ async def _roundtrip():
                 "theoremgate_handovers",
                 "theoremgate_handover",
                 "theoremgate_resume",
+                "theoremgate_eligibility",
                 "theoremgate_changes",
                 "theoremgate_change_get",
                 "theoremgate_change_history",

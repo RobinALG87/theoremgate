@@ -101,6 +101,9 @@ class ServiceAdapter:
     def resume(self, team, task_id, observed_revision):
         return self._call(self.service.resume, team, task_id, observed_revision)
 
+    def eligibility(self, team, task_id):
+        return self._call(self.service.eligibility, team, task_id)
+
     def changes(self, team):
         return self._call(self.service.changes, team)
 

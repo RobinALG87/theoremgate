@@ -149,6 +149,9 @@ limit, and optimistic-version rules.
 | GET | `/v1/teams/{team}/tasks/{task_id}/contexts` | member | | Receipt metadata only. |
 | GET | `/v1/teams/{team}/tasks/{task_id}/contexts/{context_id}` | member | | Rechecks current visibility and returns redaction/staleness information. |
 | POST | `/v1/teams/{team}/tasks/{task_id}/resume` | member | `observed_revision` | Recovery assessment only. It neither claims work nor verifies a checkout. |
+| GET | `/v1/teams/{team}/tasks/{task_id}/eligibility` | member | | Current input eligibility for the next action. Read only, never persisted. See [Input eligibility](INPUT-ELIGIBILITY.md). |
+| GET | `/v1/teams/{team}/tasks/{task_id}/input-decisions` | member | | Append-only history of recorded input assessments. |
+| POST | `/v1/teams/{team}/tasks/{task_id}/rework` | verifier/reviewer/admin or human owner | `expected_version`, `reason` | Moves `awaiting_verification` or `ready_for_review` work to reclaimable `blocked`, closes the attempt as `rework_requested` and keeps its evidence. Opens no lease. |
 | GET | `/v1/teams/{team}/tasks/{task_id}/work-item` | member | | Cached Azure DevOps work-item metadata and freshness. |
 | POST | `/v1/teams/{team}/tasks/{task_id}/work-item/refresh` | worker/admin | `{}` | Refreshes configured Azure DevOps metadata; it never edits the external work item. |
 | GET | `/v1/teams/{team}/changes` | member | | Shared-change records and delivery matrix. |

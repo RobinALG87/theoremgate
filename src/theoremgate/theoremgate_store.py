@@ -16,8 +16,8 @@ class TheoremGateStore:
                 "CREATE INDEX IF NOT EXISTS theoremgate_context_task ON theoremgate_contexts(team,task_id,created_at)"
             )
 
-    def save(self, conn, team, task_id, body):
-        receipt = {"id": "context-" + uuid.uuid4().hex, **body}
+    def save(self, conn, team, task_id, body, receipt_id=None):
+        receipt = {"id": receipt_id or "context-" + uuid.uuid4().hex, **body}
         conn.execute(
             "INSERT INTO theoremgate_contexts(id,team,task_id,body,created_at) VALUES(?,?,?,?,?)",
             (receipt["id"], team, task_id, json.dumps(receipt), receipt["created_at"]),

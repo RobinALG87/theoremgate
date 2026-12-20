@@ -1,0 +1,95 @@
+{
+  "format": "work-input-decision-cases/1",
+  "note": "Synthetic evaluator cases. Simulated outcomes only; no product or provider status is claimed.",
+  "binding": {
+    "team": "demo",
+    "repository": "example",
+    "task": "t-9",
+    "attempt": 2,
+    "context_id": "c-51",
+    "manifest_id": "m-20",
+    "policy_generation": "g-7",
+    "task_version": 14
+  },
+  "now": 1000.0,
+  "cases": [
+    {
+      "id": "worked_example_withdrawn_and_partial",
+      "action": "approve",
+      "requirements": ["r1", "r2", "r3", "r4", "r5"],
+      "observations": [
+        {"id": "r1", "status": "quarantined", "reason": "SOURCE_WITHDRAWN"},
+        {"id": "r2", "status": "current"},
+        {"id": "r3", "status": "revalidated"}
+      ],
+      "expect": {
+        "outcome": "block",
+        "required_count": 5,
+        "checked_count": 3,
+        "coverage_complete": false,
+        "unchecked_ids": ["r4", "r5"],
+        "reason_codes": ["SOURCE_WITHDRAWN", "COVERAGE_INCOMPLETE"]
+      }
+    },
+    {
+      "id": "all_current",
+      "action": "submit",
+      "requirements": ["r1", "r2"],
+      "observations": [{"id": "r1", "status": "current"}, {"id": "r2", "status": "revalidated"}],
+      "expect": {"outcome": "eligible", "required_count": 2, "checked_count": 2,
+                 "coverage_complete": true, "unchecked_ids": [], "reason_codes": []}
+    },
+    {
+      "id": "stale_holds",
+      "action": "submit",
+      "requirements": ["r1"],
+      "observations": [{"id": "r1", "status": "stale"}],
+      "expect": {"outcome": "hold", "required_count": 1, "checked_count": 1,
+                 "coverage_complete": true, "unchecked_ids": [], "reason_codes": ["SOURCE_REVISED"]}
+    },
+    {
+      "id": "known_stale_and_gap_keeps_both",
+      "action": "submit",
+      "requirements": ["r1", "r2"],
+      "observations": [{"id": "r1", "status": "stale"}],
+      "expect": {"outcome": "hold", "required_count": 2, "checked_count": 1,
+                 "coverage_complete": false, "unchecked_ids": ["r2"],
+                 "reason_codes": ["COVERAGE_INCOMPLETE", "SOURCE_REVISED"]}
+    },
+    {
+      "id": "no_observations_is_not_clean",
+      "action": "claim",
+      "requirements": ["r1"],
+      "observations": [],
+      "expect": {"outcome": "hold", "required_count": 1, "checked_count": 0,
+                 "coverage_complete": false, "unchecked_ids": ["r1"],
+                 "reason_codes": ["COVERAGE_INCOMPLETE"]}
+    },
+    {
+      "id": "provider_reports_unknown",
+      "action": "submit",
+      "requirements": ["r1"],
+      "observations": [{"id": "r1", "status": "unknown"}],
+      "expect": {"outcome": "hold", "required_count": 1, "checked_count": 0,
+                 "coverage_complete": false, "unchecked_ids": ["r1"],
+                 "reason_codes": ["COVERAGE_INCOMPLETE", "SOURCE_UNAVAILABLE"]}
+    },
+    {
+      "id": "expired_observation_holds",
+      "action": "approve",
+      "requirements": ["r1"],
+      "observations": [{"id": "r1", "status": "current", "valid_until": 1000.0}],
+      "expect": {"outcome": "hold", "required_count": 1, "checked_count": 0,
+                 "coverage_complete": false, "unchecked_ids": ["r1"],
+                 "reason_codes": ["COVERAGE_INCOMPLETE", "EVIDENCE_EXPIRED"]}
+    },
+    {
+      "id": "conflict_blocks",
+      "action": "approve",
+      "requirements": ["r1"],
+      "observations": [{"id": "r1", "status": "conflict"}],
+      "expect": {"outcome": "block", "required_count": 1, "checked_count": 1,
+                 "coverage_complete": true, "unchecked_ids": [], "reason_codes": ["SOURCE_CONFLICT"]}
+    }
+  ]
+}

@@ -73,6 +73,12 @@ def definitions(tool, identifier, task_id, revision, version):
             {**task, "observed_revision": revision},
         ),
         tool(
+            "theoremgate_eligibility",
+            "Read current input eligibility for the task's next step. Read only; it cannot grant permissions or approve release.",
+            ["team", "task_id"],
+            task,
+        ),
+        tool(
             "theoremgate_changes",
             "List team shared changes and outstanding delivery targets.",
             ["team"],
@@ -126,6 +132,7 @@ METHODS = {
         "handovers",
         "handover",
         "resume",
+        "eligibility",
         "changes",
         "change_get",
         "change_history",

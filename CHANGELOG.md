@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Input eligibility (opt-in)
+
+- Repositories can set `input_policy: {"version": 1, "mode": "off" | "shadow" | "strict"}`. Absent or `off` keeps the previous advisory behaviour and response shapes.
+- Strict and shadow claims bind each attempt to an immutable context receipt and a frozen input manifest in the claim's write transaction. Mandatory sources are enumerated before display budgeting.
+- Submit, evidence and approval re-check the bound manifest on the same write connection. Strict mode refuses a transition that is not eligible with HTTP 409 (`input_eligibility_hold` / `input_eligibility_block`) and an `input_decision` projection; the denied decision is recorded and the task is not advanced.
+- Policy changes append monotonic generations; A -> B -> A no longer looks unchanged once B was observed. Unchanged restarts add no generation.
+- Strict mode enforces per-attempt separation of duties: the claimant cannot verify or approve, and the verifier cannot approve.
+- New `rework` command, read-only `eligibility` and `input-decisions` endpoints, and the read-only `theoremgate_eligibility` MCP tool.
+- Unsupported newer input schema, or a strict database opened without the gate, fails closed with 503 `input_gate_unavailable` for strict repositories only.
+
 ### Independent review fixes (independent review of `c05aae6`)
 
 - `backup` refuses the live database and its WAL/SHM/journal files (including path aliases); replacing them split open connections across two inodes on Linux.

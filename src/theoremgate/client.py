@@ -191,6 +191,18 @@ class TheoremGateClient:
             },
         )
 
+    def eligibility(self, team, task_id):
+        return self._request(
+            "GET",
+            f"/v1/teams/{_segment(team, 'team')}/tasks/{_segment(task_id, 'task_id')}/eligibility",
+        )
+
+    def input_decisions(self, team, task_id):
+        return self._request(
+            "GET",
+            f"/v1/teams/{_segment(team, 'team')}/tasks/{_segment(task_id, 'task_id')}/input-decisions",
+        )
+
     def resume(self, team, task_id, observed_revision):
         return self._request(
             "POST",

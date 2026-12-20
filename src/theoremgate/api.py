@@ -225,7 +225,12 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.exception_handler(TheoremGateError)
     async def handle_error(request, exc):
-        return JSONResponse({"detail": exc.code}, status_code=exc.status)
+        body = {"detail": exc.code}
+        decision = getattr(exc, "decision", None)
+        if decision is not None:
+            # The same trusted projection the eligibility read returns; never a credential.
+            body["input_decision"] = decision
+        return JSONResponse(body, status_code=exc.status)
 
     def identity(authorization: str | None = Header(default=None)):
         return authenticate(settings, authorization, store=store)
