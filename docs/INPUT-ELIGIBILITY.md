@@ -58,7 +58,7 @@ change it.
 |---|---|---|
 | Claim | Complete mandatory enumeration and no blocking source | No attempt, receipt or lease is created. |
 | Submit | Bound attempt; all mandatory inputs unchanged | Task stays `claimed`. The worker can save a handover or release. |
-| Record evidence | Bound attempt; inputs unchanged; verifier did not claim the attempt | The verifier's result is kept on the attempt as `held_evidence`; the task stays `awaiting_verification`. Failed checks follow the normal negative path. |
+| Record evidence | Bound attempt; inputs unchanged; verifier did not claim the attempt | Input eligibility runs first. On a strict refusal, the verifier's result is kept on the attempt as `held_evidence` (capped at 20 entries) and the task stays `awaiting_verification`. Eligible submissions with failed checks follow the normal negative path. |
 | Approve | Bound attempt; inputs unchanged; reviewer neither claimed nor verified the attempt | Task stays `ready_for_review`. `changes_requested` is never input-gated. |
 
 Heartbeat, handover, release, notes and `changes_requested` are never

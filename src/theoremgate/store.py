@@ -1314,10 +1314,11 @@ class Store:
                     self._evidence_write(conn, team, task_id, task, actor, checks), decision
                 )
             # Keep the authentic verifier result as an observation on the attempt;
-            # a held input set never turns it into positive progress.
+            # a held or blocked input set never turns it into positive progress.
             attempt = self._attempt(conn, team, task_id)
-            if attempt is not None:
-                attempt.setdefault("held_evidence", []).append(
+            if attempt is not None and decision is not None:
+                held = attempt.setdefault("held_evidence", [])
+                held.append(
                     {
                         "verifier": actor,
                         "at": self.clock(),
@@ -1325,6 +1326,8 @@ class Store:
                         "evidence": self._evaluate_checks(task, checks),
                     }
                 )
+                if len(held) > 20:
+                    del held[:-20]
                 save_attempt(conn, team, task_id, attempt)
         raise refusal
 

@@ -252,7 +252,7 @@ def assess_inputs(
             elif (
                 observation.get("valid_until") is not None
                 and observation["valid_until"] <= now
-                and status in CONCLUSIVE
+                and status in {"current", "revalidated"}
             ):
                 status, reason = "expired", None
         # A requirement nobody observed is a coverage gap, not a provider verdict.

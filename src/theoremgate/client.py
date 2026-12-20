@@ -14,8 +14,16 @@ _PATH_SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 class TheoremGateClientError(RuntimeError):
     """A stable server or transport error exposed to CLI/MCP callers."""
 
-    def __init__(self, status: int, code: str, message: str):
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        message: str,
+        *,
+        input_decision: dict[str, Any] | None = None,
+    ):
         self.status, self.code, self.message = status, code, message
+        self.input_decision = input_decision
         super().__init__(f"{code}: {message}")
 
 
@@ -92,8 +100,11 @@ class TheoremGateClient:
                 "TheoremGate returned an unexpected non-success response.",
             )
         if response.is_error:
+            input_decision = None
             try:
                 body = response.json()
+                if isinstance(body, dict) and isinstance(body.get("input_decision"), dict):
+                    input_decision = body["input_decision"]
                 error = body.get("error", body) if isinstance(body, dict) else {}
                 if isinstance(error.get("detail"), str):
                     error = {"code": error["detail"], "message": error["detail"]}
@@ -101,7 +112,9 @@ class TheoremGateClient:
                 message = str(error.get("message", response.reason_phrase or "Request failed."))
             except (ValueError, TypeError):
                 code, message = "HTTP_ERROR", "TheoremGate request failed."
-            raise TheoremGateClientError(response.status_code, code, message)
+            raise TheoremGateClientError(
+                response.status_code, code, message, input_decision=input_decision
+            )
         try:
             return response.json()
         except ValueError as exc:

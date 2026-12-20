@@ -320,6 +320,8 @@ class InputGate:
                 return observation | {"status": "inactive"}
             same = _catalog_revision(entry) == requirement["revision"]
             return observation | {"status": "current" if same else "stale"}
+        if kind != "knowledge":
+            raise InputContractError(f"Unsupported requirement kind: {kind!r}")
         row = conn.execute("SELECT body FROM knowledge WHERE id=?", (logical_id,)).fetchone()
         document = json.loads(row["body"]) if row else None
         if document is None or not self.context._visible(document, team):
@@ -376,8 +378,18 @@ class InputGate:
             )
         except InputContractError:
             # Fail closed: a malformed manifest or observation never qualifies.
+            safe_binding = {
+                "team": str(binding.get("team", "unknown")),
+                "repository": str(binding.get("repository", "unknown")),
+                "task": str(binding.get("task", "unknown")),
+                "task_version": int(binding.get("task_version", 1))
+                if isinstance(binding.get("task_version"), int)
+                and not isinstance(binding.get("task_version"), bool)
+                and binding["task_version"] >= 1
+                else 1,
+            }
             return assess_inputs(
-                {key: binding[key] for key in ("team", "repository", "task", "task_version")},
+                safe_binding,
                 [],
                 [],
                 action,
@@ -388,12 +400,18 @@ class InputGate:
 
     def _enter(self, conn, task) -> tuple[str, str | None] | None:
         """Return (mode, generation) for a gated repository, None for legacy mode."""
-        mode = self.mode(task["repository"], task["team"])
+        repo = task["repository"]
+        team = task["team"]
+        mode = self.mode(repo, team)
         if not self.available:
-            if mode == "strict":
+            if mode == "strict" or recorded_mode(conn, team, repo) == "strict":
                 raise TheoremGateError(503, "input_gate_unavailable")
             return None
-        generation = self._generation(conn, task["team"], task["repository"])
+        if repo not in self.settings.repositories:
+            if recorded_mode(conn, team, repo) == "strict":
+                raise TheoremGateError(503, "input_gate_unavailable")
+            return None
+        generation = self._generation(conn, team, repo)
         if mode == "off":
             return None
         return mode, generation
@@ -548,7 +566,41 @@ class InputGate:
         ).fetchone()
         if row is None:
             return None, None
-        return json.loads(row["binding"]), json.loads(row["manifest"])
+        try:
+            bound = json.loads(row["binding"])
+            manifest = json.loads(row["manifest"])
+        except (ValueError, TypeError) as exc:
+            raise InputContractError("Malformed manifest or binding JSON") from exc
+        if not isinstance(bound, dict) or not isinstance(manifest, dict):
+            raise InputContractError("Manifest and binding must be JSON objects")
+        return bound, manifest
+
+    @staticmethod
+    def _validate_stored_manifest(bound: dict[str, Any], manifest: dict[str, Any]) -> None:
+        for key in ("context_id", "manifest_id", "policy_generation"):
+            if key not in bound:
+                raise InputContractError(f"Missing binding key: {key}")
+        for key in ("team", "task_id", "attempt_no", "requirements", "enumeration_complete"):
+            if key not in manifest:
+                raise InputContractError(f"Missing manifest key: {key}")
+        if not isinstance(manifest["requirements"], list) or not isinstance(
+            manifest["enumeration_complete"], bool
+        ):
+            raise InputContractError("Invalid manifest requirements or enumeration_complete")
+        for item in manifest["requirements"]:
+            if not isinstance(item, dict):
+                raise InputContractError("Manifest requirement must be an object")
+            for key in ("id", "kind", "logical_id", "revision", "mandatory"):
+                if key not in item:
+                    raise InputContractError(f"Missing requirement key: {key}")
+            if (
+                not isinstance(item["id"], str)
+                or not isinstance(item["kind"], str)
+                or not isinstance(item["logical_id"], str)
+                or not isinstance(item["revision"], str)
+                or not isinstance(item["mandatory"], bool)
+            ):
+                raise InputContractError("Invalid requirement field type")
 
     def evaluate(self, conn, task, attempt, action, actor=None, generation=None):
         """Assess the current attempt's frozen manifest against current state."""
@@ -562,43 +614,51 @@ class InputGate:
             "attempt": attempt_no,
             "task_version": task["version"],
         }
-        bound, manifest = (
-            self._bound(conn, task["team"], task["id"], attempt_no) if attempt_no else (None, None)
-        )
         requirements: list[dict[str, Any]] = []
         observations: list[dict[str, Any]] = []
         complete = True
-        if manifest is None:
-            findings.append("ATTEMPT_UNBOUND")
-        else:
-            if (
-                manifest["team"] != task["team"]
-                or manifest["task_id"] != task["id"]
-                or manifest["attempt_no"] != attempt_no
-            ):
-                findings.append("BINDING_MISMATCH")
-            assert bound is not None  # bindings and manifests are written together
-            binding.update(
-                context_id=bound["context_id"],
-                manifest_id=bound["manifest_id"],
-                policy_generation=bound["policy_generation"],
+        try:
+            bound, manifest = (
+                self._bound(conn, task["team"], task["id"], attempt_no)
+                if attempt_no
+                else (None, None)
             )
-            requirements = manifest["requirements"]
-            complete = manifest["enumeration_complete"]
-            observations = [
-                self._observe(conn, task["team"], task, item, generation, now)
-                for item in requirements
-            ]
-            _, collected, incomplete = self._collect(conn, task["team"], task["id"])
-            if incomplete:
-                complete = False
-            current = self._requirements(task, collected, generation)
-            known = {(item["kind"], item["logical_id"]) for item in requirements}
-            if any(
-                item["mandatory"] and (item["kind"], item["logical_id"]) not in known
-                for item in current
-            ):
-                findings.append("MEMBERSHIP_CHANGED")
+            if manifest is None:
+                findings.append("ATTEMPT_UNBOUND")
+            else:
+                assert bound is not None  # bindings and manifests are written together
+                self._validate_stored_manifest(bound, manifest)
+                if (
+                    manifest["team"] != task["team"]
+                    or manifest["task_id"] != task["id"]
+                    or manifest["attempt_no"] != attempt_no
+                ):
+                    findings.append("BINDING_MISMATCH")
+                binding.update(
+                    context_id=bound["context_id"],
+                    manifest_id=bound["manifest_id"],
+                    policy_generation=bound["policy_generation"],
+                )
+                requirements = manifest["requirements"]
+                complete = manifest["enumeration_complete"]
+                observations = [
+                    self._observe(conn, task["team"], task, item, generation, now)
+                    for item in requirements
+                ]
+                _, collected, incomplete = self._collect(conn, task["team"], task["id"])
+                if incomplete:
+                    complete = False
+                current = self._requirements(task, collected, generation)
+                known_mandatory = {
+                    (item["kind"], item["logical_id"]) for item in requirements if item["mandatory"]
+                }
+                if any(
+                    item["mandatory"] and (item["kind"], item["logical_id"]) not in known_mandatory
+                    for item in current
+                ):
+                    findings.append("MEMBERSHIP_CHANGED")
+        except InputContractError:
+            return self._assess(binding, [], [], action, now, False, ["INPUT_CONTRACT_INVALID"])
         if attempt and actor is not None:
             duties = {
                 "verify": {attempt.get("claimed_by")},
@@ -635,15 +695,79 @@ class InputGate:
         with self.store._connection() as conn:
             conn.execute("BEGIN")
             task = self.store._fetch(conn, team, task_id)[1]
-            mode = self.mode(task["repository"], team)
+            repo = task["repository"]
+            mode = self.mode(repo, team)
+            recorded_strict = recorded_mode(conn, team, repo) == "strict"
             if not self.available:
-                raise TheoremGateError(503, "input_gate_unavailable")
+                if mode == "strict" or recorded_strict:
+                    raise TheoremGateError(503, "input_gate_unavailable")
+                now = float(self.store.clock())
+                action = {
+                    "claimed": "submit",
+                    "awaiting_verification": "verify",
+                    "ready_for_review": "approve",
+                    "approved": "act_on_approval",
+                }.get(task["state"], "claim")
+                decision = self._assess(
+                    {
+                        "team": team,
+                        "repository": repo,
+                        "task": task_id,
+                        "task_version": task["version"],
+                    },
+                    [],
+                    [],
+                    action,
+                    now,
+                    True,
+                    [],
+                )
+                decision = {**decision, "mode": mode, "enforced": False}
+                return {
+                    "mode": mode,
+                    "enforced": False,
+                    "persisted": False,
+                    "decision": decision,
+                    "markdown": status_markdown(decision),
+                }
+            if repo not in self.settings.repositories:
+                if recorded_strict:
+                    raise TheoremGateError(503, "input_gate_unavailable")
+                now = float(self.store.clock())
+                decision = self._assess(
+                    {
+                        "team": team,
+                        "repository": repo,
+                        "task": task_id,
+                        "task_version": task["version"],
+                    },
+                    [],
+                    [],
+                    "claim",
+                    now,
+                    False,
+                    [],
+                )
+                decision = {**decision, "mode": mode, "enforced": False}
+                return {
+                    "mode": mode,
+                    "enforced": False,
+                    "persisted": False,
+                    "decision": decision,
+                    "markdown": status_markdown(decision),
+                }
+            current_digest = digest(self._material(repo, team))
             row = conn.execute(
-                "SELECT generation_no FROM policy_generations WHERE team=? AND repository=? "
-                "AND material_digest=? AND mode=? ORDER BY generation_no DESC LIMIT 1",
-                (team, task["repository"], digest(self._material(task["repository"], team)), mode),
+                "SELECT generation_no, material_digest, mode FROM policy_generations "
+                "WHERE team=? AND repository=? ORDER BY generation_no DESC LIMIT 1",
+                (team, repo),
             ).fetchone()
-            generation = f"{self._epoch(conn)}.g{row['generation_no']}" if row else None
+            matches = (
+                row is not None and row["material_digest"] == current_digest and row["mode"] == mode
+            )
+            generation = f"{self._epoch(conn)}.g{row['generation_no']}" if matches else None
+            if mode == "off" and generation is None:
+                generation = "off"
             action = {
                 "claimed": "submit",
                 "awaiting_verification": "verify",
@@ -659,7 +783,7 @@ class InputGate:
                 ]
                 binding = {
                     "team": team,
-                    "repository": task["repository"],
+                    "repository": repo,
                     "task": task_id,
                     "task_version": task["version"],
                     "policy_generation": generation,
