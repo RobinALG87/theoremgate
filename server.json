@@ -1,0 +1,71 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.RobinALG87/theoremgate-mcp",
+  "description": "Self-hosted coordination and independent verification for human and AI engineering work",
+  "repository": {
+    "url": "https://github.com/RobinALG87/theoremgate",
+    "source": "github"
+  },
+  "version": "0.5.0b3",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "theoremgate",
+      "version": "0.5.0b3",
+      "runtimeHint": "uvx",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--from",
+          "value": "theoremgate==0.5.0b3"
+        },
+        {
+          "type": "positional",
+          "value": "theoremgate-mcp"
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "named",
+          "name": "--url",
+          "description": "TheoremGate base URL (or set THEOREMGATE_URL).",
+          "format": "string",
+          "isRequired": false
+        },
+        {
+          "type": "named",
+          "name": "--token-file",
+          "description": "Private file holding the personal token (or set THEOREMGATE_TOKEN).",
+          "format": "filepath",
+          "isRequired": false
+        },
+        {
+          "type": "named",
+          "name": "--team",
+          "description": "Default team when a tool call omits it (default: your only team).",
+          "format": "string",
+          "isRequired": false
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "THEOREMGATE_URL",
+          "description": "TheoremGate base URL when --url is not passed.",
+          "format": "string",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "THEOREMGATE_TOKEN",
+          "description": "Personal bearer token when --token-file is not passed.",
+          "format": "string",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}
