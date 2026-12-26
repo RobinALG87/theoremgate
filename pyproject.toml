@@ -35,7 +35,7 @@ theoremgate-mcp = "theoremgate.mcp_server:main"
 theoremgate-verify = "theoremgate.runner:main"
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "pytest-asyncio>=0.25,<2", "ruff>=0.12,<1", "mypy>=1.11,<2", "types-jsonschema>=4.23,<5", "types-defusedxml>=0.7,<1", "pyyaml>=6,<7", "coverage>=7,<8", "bandit>=1.7,<2"]
+dev = ["pytest>=8,<10", "pytest-asyncio>=0.25,<2", "ruff>=0.12,<1", "mypy>=1.11,<3", "types-jsonschema>=4.23,<5", "types-defusedxml>=0.7,<1", "pyyaml>=6,<7", "coverage>=7,<8", "bandit>=1.7,<2"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/theoremgate"]
