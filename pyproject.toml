@@ -21,7 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Quality Assurance",
 ]
-dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "httpx>=0.28,<1", "mcp>=1.26,<2", "jsonschema>=4.23,<5", "defusedxml>=0.7,<1"]
+dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "httpx>=0.28,<1", "mcp>=1.26,<3", "jsonschema>=4.23,<5", "defusedxml>=0.7,<1"]
 
 [project.urls]
 Homepage = "https://github.com/RobinALG87/theoremgate"
