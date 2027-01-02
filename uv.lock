@@ -1281,14 +1281,14 @@ wheels = [
 
 [[package]]
 name = "types-jsonschema"
-version = "4.26.0.20261223"
+version = "4.26.0.20261230"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "referencing" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3c/7a/cb53cfec12495372054826ecda070e5a5056d3928b05fc402d6385fbb570/types_jsonschema-4.26.0.20261223.tar.gz", hash = "sha256:5bce92265d78c84d883e10af814007c84646e5b22f309a2acf851007c2373aeb", size = 17032, upload-time = "2026-12-23T07:59:19.811Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e6/74/4b088b75b4e7104085686da5605ca4d5adc637a485e2e04a30f7c6af5ff5/types_jsonschema-4.26.0.20261230.tar.gz", hash = "sha256:7e2ba816c3fea7a131ba818d7768c75c6bd347969a1acba9e4d9d81ac15d6eb1", size = 17100, upload-time = "2026-12-30T08:46:18.741Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e2/44/07aba2b0a2dac43a62fd037fc9bdf1f841e73793e1552b1ca5d8220be26a/types_jsonschema-4.26.0.20261223-py3-none-any.whl", hash = "sha256:4e38dfcf2b43f85566371f9be0f7a4c20e34b72bc0d9f07e1d1d255ad7e637ba", size = 16195, upload-time = "2026-12-23T07:59:19.014Z" },
+    { url = "https://files.pythonhosted.org/packages/48/c9/c672329ba87b42100e0ae8c5c5a3883f3df462558c9907bc824c079ce20a/types_jsonschema-4.26.0.20261230-py3-none-any.whl", hash = "sha256:d0ad70345499692a1a427645e64616dd83af1c44ea4a7b51ba92f71b35ca1ae8", size = 16204, upload-time = "2026-12-30T08:46:17.996Z" },
 ]
 
 [[package]]
